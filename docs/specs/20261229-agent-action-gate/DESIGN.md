@@ -41,6 +41,8 @@ flowchart LR
 - **Time limits must be longer than a held call (120 s).** nginx cuts a silent connection after 60 s by default ([`proxy_read_timeout`](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_read_timeout)), so it is set to 180 s, and so is the demo agent's client. Other MCP clients have their own limits; the README says so.
 
 ### Decision order
+An ended task (step 1) is blocked in shadow mode too, because that is not a judgement. A call with an unknown token has no task to belong to, so it is refused without a log entry.
+
 1. Unknown token, expired or revoked task: block.
 2. Tool not in the grant: block.
 3. Mode `auto`: allow. Mode `human`: hold.
