@@ -16,6 +16,7 @@ from starlette.routing import Mount
 
 from gate.api.http import EXCEPTION_HANDLERS
 from gate.api.tasks import task_routes
+from gate.approvals.routes import approval_routes
 from gate.approvals.waiting import Waiting
 from gate.decide import Gatekeeper, Judge, Thresholds
 from gate.proxy.auth import TaskTokenVerifier
@@ -74,7 +75,11 @@ def build_app(
         await store.close()
 
     return Starlette(
-        routes=[*task_routes(store, settings.keys), Mount("/", mcp_app)],
+        routes=[
+            *task_routes(store, settings.keys),
+            *approval_routes(store, settings.keys),
+            Mount("/", mcp_app),
+        ],
         exception_handlers=EXCEPTION_HANDLERS,
         lifespan=lifespan,
     )
