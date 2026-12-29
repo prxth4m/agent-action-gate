@@ -5,13 +5,13 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
-import uvicorn
 from fastmcp import Client, Context, FastMCP
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_headers
 from starlette.types import ASGIApp
 
+from demo.local import serve
 from gate.api.keys import Keys
 from gate.proxy.app import build_app
 from gate.settings import Settings
@@ -20,27 +20,6 @@ HOST_KEY = "host-key-" + "h" * 32
 APPROVER_KEY = "approver-key-" + "a" * 32
 KEYS = Keys(host=HOST_KEY, approver=APPROVER_KEY)
 UPSTREAM_KEY = "upstream-key"
-
-
-@asynccontextmanager
-async def serve(app: ASGIApp) -> AsyncIterator[str]:
-    """Run an app on a free port and yield its address."""
-    config = uvicorn.Config(
-        app, port=0, log_level="error", timeout_graceful_shutdown=1, ws="none", lifespan="on"
-    )
-    server = uvicorn.Server(config)
-    running = asyncio.create_task(server.serve())
-    while not server.started:
-        if running.done():
-            running.result()
-            raise RuntimeError("the server stopped before it was ready")
-        await asyncio.sleep(0.01)
-    port = server.servers[0].sockets[0].getsockname()[1]
-    try:
-        yield f"http://127.0.0.1:{port}"
-    finally:
-        server.should_exit = True
-        await running
 
 
 class ToolServer:

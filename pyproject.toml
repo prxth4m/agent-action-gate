@@ -52,12 +52,13 @@ extend-select = ["B", "I", "S", "UP"]
 
 [tool.mypy]
 strict = true
-files = ["src", "tests"]
+files = ["src", "tests", "demo"]
 mypy_path = ["src"]
 explicit_package_bases = true
 plugins = ["pydantic.mypy"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+pythonpath = ["."]
 addopts = "--import-mode=importlib --strict-markers --strict-config"
 filterwarnings = ["error"]

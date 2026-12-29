@@ -9,12 +9,13 @@ from uuid import UUID, uuid4
 
 import pytest
 
+from demo.local import serve
 from gate.cli import main
 from gate.contracts import ReasonCode
 from gate.proxy.app import build_app
 from gate.store.store import Store
 from tests.unit.helpers import add_task, decide
-from tests.unit.servers import APPROVER_KEY, HOST_KEY, gate_settings, serve
+from tests.unit.servers import APPROVER_KEY, HOST_KEY, gate_settings
 
 pytestmark = pytest.mark.anyio
 

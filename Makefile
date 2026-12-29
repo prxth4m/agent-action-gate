@@ -1,7 +1,8 @@
-.PHONY: setup setup-train lint typecheck test check
+.PHONY: setup setup-train lint typecheck test check demo
 
 setup: ## Install the gate and its development tools
 	uv sync --frozen
+	docker pull --quiet postgres:17-alpine
 
 setup-train: ## Also install the training packages (about 5 GB unless cached)
 	uv sync --frozen --group train
@@ -18,3 +19,6 @@ test:
 	uv run --frozen pytest -q
 
 check: lint typecheck test
+
+demo: ## The same task without the gate and with it (ASK=1: you answer the held calls)
+	uv run --frozen python -m demo $(if $(ASK),--ask)

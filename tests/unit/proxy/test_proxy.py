@@ -18,6 +18,7 @@ from psycopg.rows import dict_row
 
 import gate.proxy.middleware
 import gate.tracing
+from demo.local import serve
 from gate.approvals.waiting import Waiting
 from gate.contracts import ReasonCode, ToolMode
 from gate.decide import Gatekeeper
@@ -31,7 +32,6 @@ from tests.unit.servers import (
     agent,
     gate_for,
     gate_settings,
-    serve,
 )
 
 pytestmark = pytest.mark.anyio
