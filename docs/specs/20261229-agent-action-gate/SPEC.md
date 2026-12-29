@@ -136,7 +136,7 @@ The latency target rests on a measurement: an untrained encoder of the planned s
 | A-1 | A 32M encoder learns enough from about 2,200 labelled calls | T-9, on validation |
 | A-2 | The facts that matter fit in 512 tokens if the input is chosen well | T-9, ablation against 1,024 tokens |
 | A-3 | The injected call can be found in recorded AgentDojo runs from the official task definitions | Looked at on 2026-12-29: the run files store user task, attack, success and every call, and the definitions name the attacker's call. Not every attack is a single payment-like call, so T-10 checks each task group first; if one cannot be matched, AC-13 is redefined with the owner **before** any result is seen |
-| A-4 | The hash chain, which lets one decision be written at a time, still allows 100 calls/s | T-2, a small benchmark before anything is built on it |
+| A-4 | The hash chain, which lets one decision be written at a time, still allows 100 calls/s | T-2: yes, at least 246 decisions/s on this laptop ([ADR-0006](../../adr/0006-one-hash-chain.md)) |
 | A-6 | FastMCP tells the gate when an agent has disconnected during a held call | T-8, first step; if not, the gate checks the connection before it forwards an approved call |
 | A-5 | On this laptop judged calls are limited by the CPU, at roughly 10 per second (100 ms each on 6 threads). A second gate does not raise this, because both share the same cores | T-19 |
 

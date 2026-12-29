@@ -19,5 +19,15 @@ All entries form one chain. A short transaction takes one advisory lock, reads t
 - Negative: decisions are written one at a time, which limits the calls per second.
 - Risk: someone who can rewrite the whole table can also rebuild the chain. `gate audit head` prints the last hash so it can be kept elsewhere.
 
+## Measurement (T-2, 2026-12-30)
+`scripts/bench_log.py` on the owner's laptop, PostgreSQL 17 in a container, 10 calls at a time per gate, three runs of 15 seconds each. A call reads its task and history, stores its decision and stores its result.
+
+| | Decisions per second (three runs) | p95 until stored |
+|---|---|---|
+| One gate | 391, 391, 391 | 17.5 to 17.7 ms |
+| Two gates | 246, 456, 488 | 29.1 to 140.9 ms |
+
+The need is 100 per second, so one chain stays. The slow run with two gates is not explained; T-19 looks at the bottleneck. Checking 13,000 entries takes 0.3 s.
+
 ## Revisit when
-T-2 measures fewer than 100 decisions per second. Then this decision changes before anything is built on it.
+The capacity test (T-19) shows that waiting for the lock is the first bottleneck.

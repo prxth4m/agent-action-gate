@@ -5,7 +5,7 @@ We assumed that the build had failed halfway, listed the likely causes, and chec
 
 **Verified** = seen in the source or on the laptop. **Open** = can only be known later; the task that answers it is named. **Blocked** = waits for the owner.
 
-**Result:** 9 verified, 10 open, 1 blocked. Work can start with T-1 after the approval and `engos init`. Docker Compose is needed from T-12 on.
+**Result on 2026-12-29:** 9 verified, 10 open, 1 blocked. Rows 11 and 13 were answered on 2026-12-30. Work can start with T-1 after the approval and `engos init`. Docker Compose is needed from T-12 on.
 
 | # | Why the build might fail | Status | What we saw, or who answers it |
 |---|---|---|---|
@@ -19,9 +19,9 @@ We assumed that the build had failed halfway, listed the likely causes, and chec
 | 8 | Containers cannot run | Verified | Docker 29.9.2 runs and the image `postgres:17-alpine` is present |
 | 9 | The project costs money | Verified | No paid service, API or hosting anywhere in the plan |
 | 10 | The training data may not be published again | Verified | Not needed: the repository holds code, scores and the model card. Each user downloads the data |
-| 11 | Docker Compose is missing | **Blocked** | `docker compose` is an unknown command on this laptop. The owner installs it (package 28 MB) before T-12 |
+| 11 | Docker Compose is missing | Verified | The owner installed version 5.6.1 on 2026-12-30 |
 | 12 | The disk runs full | Open | 7.3 GB free, 95 % used. The project needs up to 5 GB of new space, and at least 7 GB must be free before T-12. Just enough today, so the owner should free a few GB. Checked again before T-12 |
-| 13 | One decision written at a time is too slow for 100 calls/s | Open | T-2 measures it before anything is built on it (A-4) |
+| 13 | One decision written at a time is too slow for 100 calls/s | Verified | T-2 measured at least 246 decisions/s (A-4) |
 | 14 | The gate does not notice that an agent has gone, and later runs its payment | Open | T-8, first step (A-6). If FastMCP does not report it, the gate checks the connection before it forwards |
 | 15 | The model learns too little from about 2,200 examples | Open | T-9, on validation (A-1). Milestone 1 does not need the model |
 | 16 | The important facts do not fit in 512 tokens | Open | T-9 compares with 1,024 (A-2) |

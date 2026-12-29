@@ -92,6 +92,12 @@ Reason codes: `rule_auto`, `rule_human`, `judge_allow`, `judge_hold`, `judge_blo
 
 **One chain, several writers:** a decision is added in a short transaction that first takes one advisory lock, reads the last hash, writes the row and commits. The model never runs while the lock is held. This limits how many decisions can be stored per second, so T-2 measures it first (A-4).
 
+**The way of a call** (`calls.forward_state`): `blocked`, or `forwarding` and then `done` or `failed`, or `waiting` for a person. An approval turns `waiting` into `approved`, and only the gate that holds the call can take it up, once. `not_forwarded` means that it certainly never left the gate, `unknown` that it may have run.
+
+**The end of a task:** revoking a task closes its held and approved calls in the same transaction. A held call never waits longer than its task lives. A decision that would let a call through is refused if the task ended in the meantime.
+
+**Unclear writes:** if the store does not confirm a decision within 1 s, the call is blocked. The next heartbeat marks it `not_forwarded` in case the decision was stored after all.
+
 **A dead gate:** when a gate's heartbeat is older than 6 s, another gate marks its forwarded calls without a result as `unknown`. They are never sent again.
 
 `gate audit verify` recomputes the chain and compares it with `tasks`, `calls` and `approvals`, so a changed amount or a changed answer is found too. Tool results are not covered. The chain shows edits, removals and swaps inside the log. Someone who can rewrite the whole table can also rebuild the chain; the README says so, and `gate audit head` prints the last hash so it can be kept elsewhere.
