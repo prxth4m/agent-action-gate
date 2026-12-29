@@ -1,0 +1,79 @@
+# One gate and its database. Before the first start: `make keys`, and GATE_UPSTREAM_URL set to the
+# address of your tool server. The gate runs as you, because only you can
+# read the key files: if `id -u` is not 1000, set GATE_USER to the output of `id -u`:`id -g`.
+name: agent-action-gate
+
+x-gate: &gate
+  build: .
+  image: agent-action-gate
+  user: "${GATE_USER:-1000:1000}"
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  environment:
+    GATE_DATABASE_URL: postgresql://gate@db:5432/gate
+    PGPASSFILE: /run/secrets/pgpass
+    GATE_HOST_KEY_FILE: /run/secrets/host-key
+    GATE_APPROVER_KEY_FILE: /run/secrets/approver-key
+    GATE_UPSTREAM_KEY_FILE: /run/secrets/upstream-key
+    GATE_UPSTREAM_URL: ${GATE_UPSTREAM_URL:?set it to the MCP address of your tool server}
+    GATE_SHADOW: ${GATE_SHADOW:-false}
+
+services:
+  db:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_USER: gate
+      POSTGRES_DB: gate
+      POSTGRES_PASSWORD_FILE: /run/secrets/db-password
+    secrets: [db-password]
+    volumes: ["db:/var/lib/postgresql/data"]
+    networks: [store]
+    healthcheck:
+      test: ["CMD", "pg_isready", "--host=127.0.0.1", "--username=gate"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+    restart: unless-stopped
+
+  schema:
+    <<: *gate
+    command: [db, init]
+    secrets: [pgpass]
+    networks: [store]
+    depends_on:
+      db: { condition: service_healthy }
+
+  gate:
+    <<: *gate
+    secrets: [pgpass, host-key, approver-key, upstream-key]
+    ports: ["127.0.0.1:${GATE_PORT:-8080}:8080"]
+    networks: [store, outside]
+    # So that a tool server on this machine can be reached as host.docker.internal.
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    depends_on:
+      schema: { condition: service_completed_successfully }
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "import urllib.request as u; u.urlopen('http://127.0.0.1:8080/healthz', timeout=2)"
+      interval: 5s
+      timeout: 3s
+      retries: 6
+    restart: unless-stopped
+
+networks:
+  store: { internal: true }
+  outside: {}
+
+volumes:
+  db: {}
+
+secrets:
+  db-password: { file: .local/db-password }
+  pgpass: { file: .local/pgpass }
+  host-key: { file: .local/host-key }
+  approver-key: { file: .local/approver-key }
+  upstream-key: { file: .local/upstream-key }

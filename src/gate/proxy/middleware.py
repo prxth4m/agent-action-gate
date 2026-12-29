@@ -20,6 +20,7 @@ from gate.api.keys import hash_token
 from gate.approvals.waiting import Waiting
 from gate.contracts import VERDICT_OF, ReasonCode, Verdict, tool_error_text
 from gate.decide import Gatekeeper, Outcome
+from gate.metrics import Metrics
 from gate.store.records import ForwardState
 from gate.store.store import Store, StoreUnavailable
 from gate.tracing import span
@@ -56,11 +57,18 @@ NO_ANSWER = (
 
 class GateMiddleware(Middleware):
     def __init__(
-        self, store: Store, gatekeeper: Gatekeeper, waiting: Waiting, *, hold_seconds: float
+        self,
+        store: Store,
+        gatekeeper: Gatekeeper,
+        waiting: Waiting,
+        metrics: Metrics,
+        *,
+        hold_seconds: float,
     ) -> None:
         self._store = store
         self._gatekeeper = gatekeeper
         self._waiting = waiting
+        self._metrics = metrics
         self._hold_seconds = hold_seconds
         self._background: set[asyncio.Task[Any]] = set()
 
@@ -120,11 +128,14 @@ class GateMiddleware(Middleware):
                     "gate.shadow": outcome.decision.shadow,
                 }
             )
-            _log(outcome, tool, time.perf_counter() - start)
+            seconds = time.perf_counter() - start
+            self._metrics.decided(outcome, seconds)
+            _log(outcome, tool, seconds)
             if outcome.deadline is not None:
                 with span("gate.wait") as waiting:
                     reason = await self._wait(outcome.call_id)
                     waiting.set_attribute("gate.reason", reason)
+                self._metrics.answered(reason)
                 _log_answer(outcome.call_id, reason)
             elif not outcome.forward:
                 reason = outcome.decision.reason

@@ -1,4 +1,4 @@
-.PHONY: setup setup-train lint typecheck test check demo
+.PHONY: setup setup-train lint typecheck test check demo keys
 
 setup: ## Install the gate and its development tools
 	uv sync --frozen
@@ -19,6 +19,9 @@ test:
 	uv run --frozen pytest -q
 
 check: lint typecheck test
+
+keys: ## Make the keys and passwords for compose.yaml, once
+	uv run --frozen python scripts/make_keys.py .local
 
 demo: ## The same task without the gate and with it (ASK=1: you answer the held calls)
 	uv run --frozen python -m demo $(if $(ASK),--ask)

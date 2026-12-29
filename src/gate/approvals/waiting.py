@@ -20,6 +20,10 @@ class Waiting:
         self._store = store
         self._wake: dict[UUID, asyncio.Event] = {}
 
+    @property
+    def count(self) -> int:
+        return len(self._wake)
+
     async def listen(self) -> None:
         """Run forever. If the connection is lost, waiting calls still look once per second."""
         while True:

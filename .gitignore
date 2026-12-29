@@ -14,6 +14,7 @@ __pycache__/
 /runs/
 
 # Secrets and local settings
+/.local/
 .env
 .env.*
 !.env.example

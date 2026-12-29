@@ -6,6 +6,7 @@ gates write. All times come from the database clock, so gates cannot disagree ab
 
 import asyncio
 import json
+import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timedelta
@@ -89,6 +90,17 @@ class Store:
         # really happened: a doubtful call was never forwarded, an unreported one has ended.
         self._doubtful: set[UUID] = set()
         self._unreported: dict[UUID, tuple[ForwardState, str | None]] = {}
+
+        self._last_beat = float("-inf")
+
+    @property
+    def errors(self) -> int:
+        """Failed operations since the start."""
+        return self._reader.errors + self._writer.errors
+
+    def silence(self) -> float:
+        """Seconds since the last complete heartbeat."""
+        return time.monotonic() - self._last_beat
 
     async def close(self) -> None:
         await self._reader.close()
@@ -431,6 +443,7 @@ class Store:
         await self._writer.run(beat)
         await self._settle_doubtful()
         await self._writer.locked(tidy)
+        self._last_beat = time.monotonic()
 
     # --- inside a locked transaction ---------------------------------------------------------
 
@@ -513,6 +526,7 @@ class _Session:
         self._dsn = dsn
         self._conn: Connection | None = None
         self._turn = asyncio.Lock()
+        self.errors = 0
 
     async def run[T](self, operation: Callable[[Connection], Awaitable[T]]) -> T:
         try:
@@ -532,6 +546,7 @@ class _Session:
                     if not healthy:
                         await self._drop()
         except (psycopg.Error, OSError, TimeoutError) as error:
+            self.errors += 1
             raise StoreUnavailable(str(error) or type(error).__name__) from error
 
     async def locked[T](self, operation: Callable[[Connection], Awaitable[T]]) -> T:

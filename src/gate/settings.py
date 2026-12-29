@@ -50,9 +50,9 @@ class Settings:
             database_url=needed("GATE_DATABASE_URL"),
             keys=keys,
             upstream_url=needed("GATE_UPSTREAM_URL"),
-            upstream_key=key("GATE_UPSTREAM_KEY_FILE")
-            if env.get("GATE_UPSTREAM_KEY_FILE")
-            else None,
+            # An empty file means that the tool server needs no key.
+            upstream_key=(env.get("GATE_UPSTREAM_KEY_FILE") and key("GATE_UPSTREAM_KEY_FILE"))
+            or None,
             upstream_timeout=_seconds(env, "GATE_UPSTREAM_TIMEOUT", UPSTREAM_TIMEOUT_SECONDS, 600),
             hold_seconds=_seconds(env, "GATE_HOLD_SECONDS", HOLD_SECONDS, HOLD_SECONDS),
             shadow=_switch(env, "GATE_SHADOW"),

@@ -19,6 +19,7 @@ from gate.api.tasks import task_routes
 from gate.approvals.routes import approval_routes
 from gate.approvals.waiting import Waiting
 from gate.decide import Gatekeeper, Judge, Thresholds
+from gate.metrics import Metrics
 from gate.proxy.auth import TaskTokenVerifier
 from gate.proxy.middleware import GateMiddleware
 from gate.settings import Settings
@@ -45,7 +46,10 @@ def build_app(
         hold_seconds=settings.hold_seconds,
         masked_keys=settings.masked_keys,
     )
-    middleware = GateMiddleware(store, gatekeeper, waiting, hold_seconds=settings.hold_seconds)
+    metrics = Metrics(store, waiting)
+    middleware = GateMiddleware(
+        store, gatekeeper, waiting, metrics, hold_seconds=settings.hold_seconds
+    )
     proxy = create_proxy(
         _upstream(settings),
         name="agent-action-gate",
@@ -78,6 +82,7 @@ def build_app(
         routes=[
             *task_routes(store, settings.keys),
             *approval_routes(store, settings.keys),
+            *metrics.routes(),
             Mount("/", mcp_app),
         ],
         exception_handlers=EXCEPTION_HANDLERS,
