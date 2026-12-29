@@ -1,0 +1,41 @@
+"""`gate serve`."""
+
+import argparse
+import logging
+import sys
+from typing import Any
+
+
+def register(subparsers: Any) -> None:
+    serve = subparsers.add_parser("serve", help="run a gate")
+    serve.add_argument("--host", default="127.0.0.1", help="address (default: 127.0.0.1)")
+    serve.add_argument("--port", type=int, default=8080, help="port (default: 8080)")
+    serve.set_defaults(run=_serve)
+
+
+def _serve(args: argparse.Namespace) -> int:
+    import uvicorn
+
+    from gate.proxy.app import build_app
+    from gate.settings import Settings, SettingsError
+    from gate.tracing import configure
+
+    try:
+        settings = Settings.from_env()
+    except SettingsError as error:
+        print(f"The gate does not start: {error}.", file=sys.stderr)
+        return 2
+    logging.basicConfig(stream=sys.stdout, format="%(message)s", level=logging.WARNING)
+    logging.getLogger("gate").setLevel(logging.INFO)
+    if settings.shadow:
+        logging.getLogger("gate").warning("SHADOW MODE: calls are logged but not stopped")
+    configure()
+    uvicorn.run(
+        build_app(settings),
+        host=args.host,
+        port=args.port,
+        log_level="warning",
+        # Held calls would otherwise delay a stop for up to two minutes.
+        timeout_graceful_shutdown=5,
+    )
+    return 0

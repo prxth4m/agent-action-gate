@@ -56,8 +56,12 @@ def entries(database: str) -> list[dict[str, Any]]:
         return conn.execute(query).fetchall()
 
 
+async def describe() -> str:
+    return "a tool"
+
+
 async def call(gatekeeper: Gatekeeper, tool: str, **arguments: object) -> Outcome:
-    return await gatekeeper.decide(TOKEN, tool, "a tool", arguments)
+    return await gatekeeper.decide(TOKEN, tool, describe, arguments)
 
 
 @pytest.mark.parametrize(

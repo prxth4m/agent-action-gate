@@ -7,7 +7,7 @@ gates write. All times come from the database clock, so gates cannot disagree ab
 import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timedelta
 from importlib.resources import files
 from typing import Any, LiteralString
@@ -331,19 +331,24 @@ class Store:
 
         return await self._writer.locked(run)
 
-    async def final_answer(self, call_id: UUID) -> AnswerRow | None:
-        async def run(conn: Connection) -> AnswerRow | None:
+    async def current_answer(self, call_id: UUID) -> AnswerRow | None:
+        """The final answer to a held call, or None while it may still be answered."""
+
+        async def run(conn: Connection) -> DictRow:
             cursor = await conn.execute(
-                "SELECT answer, answered_at FROM approvals"
-                " WHERE call_id = %s AND answer IS NOT NULL",
+                "SELECT answer, answered_at, deadline <= clock_timestamp() AS late"
+                " FROM approvals WHERE call_id = %s",
                 (call_id,),
             )
-            row = await cursor.fetchone()
-            if row is None:
-                return None
-            return AnswerRow(ReasonCode(row["answer"]), row["answered_at"])
+            return _one(await cursor.fetchone())
 
-        return await self._reader.run(run)
+        row = await self._reader.run(run)
+        if row["answer"] is not None:
+            return AnswerRow(ReasonCode(row["answer"]), row["answered_at"])
+        if not row["late"]:
+            return None
+        result = await self.answer(call_id, ReasonCode.APPROVAL_TIMEOUT)
+        return result and result[0]
 
     async def claim_approved(self, call_id: UUID) -> bool:
         """Take up an approved call. True exactly once, and never after the task was revoked."""
@@ -357,6 +362,31 @@ class Store:
             return cursor.rowcount == 1
 
         return await self._writer.run(run)
+
+    async def abandon(self, call_id: UUID) -> None:
+        """Nobody waits for this call any more, and it was not forwarded.
+
+        If the store is down, the next heartbeat does this.
+        """
+        self._doubtful.add(call_id)
+        with suppress(StoreUnavailable):
+            await self._settle_doubtful()
+
+    async def _settle_doubtful(self) -> None:
+        doubtful = list(self._doubtful)
+        if not doubtful:
+            return
+
+        async def run(conn: Connection) -> None:
+            await self._close_held(conn, ReasonCode.CLIENT_GONE, "c.id = ANY(%s)", (doubtful,))
+            await conn.execute(
+                "UPDATE calls SET forward_state = 'not_forwarded'"
+                " WHERE id = ANY(%s) AND forward_state IN ('approved', 'forwarding')",
+                (doubtful,),
+            )
+
+        await self._writer.locked(run)
+        self._doubtful.difference_update(doubtful)
 
     @asynccontextmanager
     async def answers(self) -> AsyncIterator[psycopg.AsyncConnection[DictRow]]:
@@ -397,20 +427,10 @@ class Store:
             await self._close_held(
                 conn, ReasonCode.APPROVAL_TIMEOUT, "a.deadline <= clock_timestamp()", ()
             )
-            if doubtful:
-                await self._close_held(
-                    conn, ReasonCode.CLIENT_GONE, "c.id = ANY(%s)", (list(doubtful),)
-                )
-                await conn.execute(
-                    "UPDATE calls SET forward_state = 'not_forwarded'"
-                    " WHERE id = ANY(%s) AND forward_state IN ('approved', 'forwarding')",
-                    (list(doubtful),),
-                )
 
         await self._writer.run(beat)
-        doubtful = frozenset(self._doubtful)
+        await self._settle_doubtful()
         await self._writer.locked(tidy)
-        self._doubtful -= doubtful
 
     # --- inside a locked transaction ---------------------------------------------------------
 

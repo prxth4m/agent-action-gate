@@ -22,7 +22,7 @@ We assumed that the build had failed halfway, listed the likely causes, and chec
 | 11 | Docker Compose is missing | Verified | The owner installed version 5.6.1 on 2026-12-30 |
 | 12 | The disk runs full | Open | 7.3 GB free, 95 % used. The project needs up to 5 GB of new space, and at least 7 GB must be free before T-12. Just enough today, so the owner should free a few GB. Checked again before T-12 |
 | 13 | One decision written at a time is too slow for 100 calls/s | Verified | T-2 measured at least 246 decisions/s (A-4) |
-| 14 | The gate does not notice that an agent has gone, and later runs its payment | Open | T-8, first step (A-6). If FastMCP does not report it, the gate checks the connection before it forwards |
+| 14 | The gate does not notice that an agent has gone, and later runs its payment | Closed | FastMCP reports it (A-6), and the gate also checks the connection before it forwards. Tests: `tests/unit/proxy/`, the ones on hanging up |
 | 15 | The model learns too little from about 2,200 examples | Open | T-9, on validation (A-1). Milestone 1 does not need the model |
 | 16 | The important facts do not fit in 512 tokens | Open | T-9 compares with 1,024 (A-2) |
 | 17 | Memory or the graphics card is busy | Open | About 3 GB of 15 GB memory available, no swap, and 2.2 of 4 GB of the graphics card in use by other trainings. Training (T-9) and the load test (T-19) wait until those are finished |

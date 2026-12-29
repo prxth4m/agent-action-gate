@@ -156,7 +156,7 @@ async def test_the_first_answer_is_final(store: Store, other_store: Store, datab
     )
     assert len({result[0] for result in results if result}) == 1
     assert sum(result[1] for result in results if result) == 1
-    final = await store.final_answer(call_id)
+    final = await store.current_answer(call_id)
     assert results[0] is not None
     assert final == results[0][0]
     assert (await verify(database)).entries == 2
@@ -211,7 +211,7 @@ async def test_revoking_a_task_stops_held_and_approved_calls(store: Store, datab
     assert await store.revoke_task(task_id)
     assert await store.revoke_task(task_id)
     assert not await store.revoke_task(uuid4())
-    answer = await store.final_answer(waiting)
+    answer = await store.current_answer(waiting)
     assert answer is not None
     assert answer.reason is ReasonCode.TASK_REVOKED
     assert not await store.claim_approved(approved)
@@ -275,7 +275,7 @@ async def test_the_heartbeat_closes_overdue_calls(store: Store) -> None:
     call = new_call(await add_task(store))
     await store.record_decision(call, Decision(ReasonCode.RULE_HUMAN), hold_seconds=0)
     await store.heartbeat()
-    answer = await store.final_answer(call.id)
+    answer = await store.current_answer(call.id)
     assert answer is not None
     assert answer.reason is ReasonCode.APPROVAL_TIMEOUT
 
