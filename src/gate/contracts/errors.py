@@ -13,6 +13,7 @@ class ErrorCode(StrEnum):
     UNAUTHORIZED = "unauthorized"
     FORBIDDEN = "forbidden"
     NOT_FOUND = "not_found"
+    METHOD_NOT_ALLOWED = "method_not_allowed"
     ALREADY_ANSWERED = "already_answered"
     APPROVAL_CLOSED = "approval_closed"
     INVALID_REQUEST = "invalid_request"
@@ -25,6 +26,7 @@ STATUS_OF: Mapping[ErrorCode, int] = MappingProxyType(
         ErrorCode.UNAUTHORIZED: 401,
         ErrorCode.FORBIDDEN: 403,
         ErrorCode.NOT_FOUND: 404,
+        ErrorCode.METHOD_NOT_ALLOWED: 405,
         ErrorCode.ALREADY_ANSWERED: 409,
         ErrorCode.APPROVAL_CLOSED: 410,
         ErrorCode.INVALID_REQUEST: 422,

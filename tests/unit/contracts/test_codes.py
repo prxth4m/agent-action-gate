@@ -45,6 +45,7 @@ def test_every_error_code_has_the_status_in_the_design() -> None:
         "unauthorized": 401,
         "forbidden": 403,
         "not_found": 404,
+        "method_not_allowed": 405,
         "already_answered": 409,
         "approval_closed": 410,
         "invalid_request": 422,

@@ -72,7 +72,7 @@ All bodies are JSON. Errors use `{"error": {"code": "...", "message": "..."}}`. 
 `tools/list` returns only granted tools. FastMCP removes the `Authorization` header before forwarding, and a test checks that the task token never reaches the tool server.
 
 **Details fixed in T-1** (`src/gate/contracts/`):
-- Error codes: `unauthorized` 401, `forbidden` 403, `not_found` 404, `already_answered` 409, `approval_closed` 410, `invalid_request` 422, `internal_error` 500, and `store_unavailable` 503 when the database is down. An `invalid_request` message never repeats what was sent.
+- Error codes: `unauthorized` 401, `forbidden` 403, `not_found` 404, `method_not_allowed` 405, `already_answered` 409, `approval_closed` 410, `invalid_request` 422, `internal_error` 500, and `store_unavailable` 503 when the database is down. An `invalid_request` message never repeats what was sent.
 - The `{id}` of an approval is the id of the held call. A list holds the 100 calls with the earliest deadlines; `total` counts all.
 - `masked` lists the arguments whose value is hidden from the log and the approver (section 10). The real value is sent if the call is approved, so the approver must be told.
 - Unknown fields are refused. Limits: request and policy 16,000 characters each, 1 to 128 tools per task, tool names 1 to 128 of the characters `A-Z a-z 0-9 . _ -`, as MCP recommends, each tool granted once.

@@ -13,7 +13,7 @@ from gate.cli import main
 from gate.contracts import ReasonCode
 from gate.store.audit import verify
 from gate.store.store import Store, init_schema
-from tests.unit.store.conftest import add_task, decide
+from tests.unit.helpers import add_task, decide
 
 pytestmark = pytest.mark.anyio
 

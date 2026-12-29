@@ -11,7 +11,7 @@ from gate.contracts import ReasonCode
 from gate.store.audit import verify
 from gate.store.records import Decision, ForwardState, NewCall
 from gate.store.store import Store, StoreUnavailable, TaskClosed, excerpt, init_schema
-from tests.unit.store.conftest import add_task, decide, new_call
+from tests.unit.helpers import add_task, decide, new_call
 
 pytestmark = pytest.mark.anyio
 

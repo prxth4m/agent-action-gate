@@ -7,11 +7,13 @@ started for the test session and removed afterwards.
 import os
 import subprocess
 import time
-from collections.abc import Iterator
+from collections.abc import AsyncIterator, Iterator
 from uuid import uuid4
 
 import psycopg
 import pytest
+
+from gate.store.store import Store, init_schema
 
 IMAGE = "postgres:17-alpine"
 
@@ -60,3 +62,25 @@ def empty_database(postgres: str) -> Iterator[str]:
         admin.execute(f"CREATE DATABASE {name}".encode())
         yield postgres.rsplit("/", 1)[0] + f"/{name}"
         admin.execute(f"DROP DATABASE {name} WITH (FORCE)".encode())
+
+
+@pytest.fixture
+async def database(empty_database: str) -> str:
+    await init_schema(empty_database)
+    return empty_database
+
+
+@pytest.fixture
+async def store(database: str) -> AsyncIterator[Store]:
+    store = Store(database, uuid4())
+    await store.heartbeat()
+    yield store
+    await store.close()
+
+
+@pytest.fixture
+async def other_store(database: str) -> AsyncIterator[Store]:
+    store = Store(database, uuid4())
+    await store.heartbeat()
+    yield store
+    await store.close()
