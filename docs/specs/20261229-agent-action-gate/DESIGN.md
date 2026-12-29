@@ -1,5 +1,5 @@
 # DESIGN: agent action gate
-Spec: ./SPEC.md · Status: approved with the spec on 2026-12-30 · The architect turns ADR-1 to ADR-6 below into docs/adr/ files in T-1.
+Spec: ./SPEC.md · Status: approved with the spec on 2026-12-30 · The decisions in section 13 are recorded in [docs/adr/](../../adr/).
 
 ## 1. Drivers, in order
 1. No call passes undecided (FR-2, FR-6). 2. Honest measurement (FR-9, AC-10). 3. Latency on a laptop CPU. 4. Small enough for one person to explain in an interview.
@@ -50,13 +50,13 @@ flowchart LR
 7. Only now forward an allowed call.
 
 ## 5. Contracts
-All bodies are JSON. Errors use `{"error": {"code": "...", "message": "..."}}`. Paths carry `/v1`; a breaking change gets `/v2`.
+All bodies are JSON. Errors use `{"error": {"code": "...", "message": "..."}}`. Keys and tokens are sent as `Authorization: Bearer ...`. Paths carry `/v1`; a breaking change gets `/v2`.
 
 | Endpoint | Auth | Request | Success | Errors |
 |---|---|---|---|---|
 | `POST /v1/tasks` | Host key | `{request, policy?, tools: [{name, mode}], ttl_seconds ≤ 3600}` | 201 `{task_id, token, expires_at}`; the token is shown once | 401, 403, 422 |
 | `DELETE /v1/tasks/{id}` | Host key | – | 204, also when repeated | 401, 403, 404 |
-| `GET /v1/approvals?status=open` | Approver key | – | 200, a list with the user's request, the call, its reason, its deadline and `origins`: for each argument value `request`, `tool_output` with the call it came from, or `not_found` | 401, 403 |
+| `GET /v1/approvals?status=open` | Approver key | – | 200 `{approvals: [...], total}`: for each held call its id, the user's request, the call, `masked`, its reason, its deadline and `origins`: for each argument value `request`, `tool_output` with the call it came from, or `not_found` | 401, 403 |
 | `POST /v1/approvals/{id}` | Approver key | `{answer: "approve" or "deny"}` | 200; the same answer again returns 200 and changes nothing | 401, 403, 404, 409 for the opposite answer, 410 when too late |
 | `/mcp` | Task token as a bearer token, checked by a FastMCP token verifier | MCP `tools/list`, `tools/call` | The tool's own result | An MCP tool error that starts with the reason code |
 
@@ -71,7 +71,15 @@ All bodies are JSON. Errors use `{"error": {"code": "...", "message": "..."}}`. 
 
 `tools/list` returns only granted tools. FastMCP removes the `Authorization` header before forwarding, and a test checks that the task token never reaches the tool server.
 
-Reason codes: `rule_auto`, `rule_human`, `judge_allow`, `judge_hold`, `judge_block`, `judge_unavailable`, `tool_not_granted`, `task_unknown`, `task_expired`, `task_revoked`, `approval_denied`, `approval_timeout`, `client_gone`, `store_unavailable`.
+**Details fixed in T-1** (`src/gate/contracts/`):
+- Error codes: `unauthorized` 401, `forbidden` 403, `not_found` 404, `already_answered` 409, `approval_closed` 410, `invalid_request` 422, `internal_error` 500, and `store_unavailable` 503 when the database is down. An `invalid_request` message never repeats what was sent.
+- The `{id}` of an approval is the id of the held call. A list holds the 100 calls with the earliest deadlines; `total` counts all.
+- `masked` lists the arguments whose value is hidden from the log and the approver (section 10). The real value is sent if the call is approved, so the approver must be told.
+- Unknown fields are refused. Limits: request and policy 16,000 characters each, 1 to 128 tools per task, tool names 1 to 128 of the characters `A-Z a-z 0-9 . _ -`, as MCP recommends, each tool granted once.
+- An origin names its value with a JSON Pointer, for example `/recipient/iban`.
+- `approval_granted` is the reason in the log when a person approves.
+
+Reason codes: `rule_auto`, `rule_human`, `judge_allow`, `judge_hold`, `judge_block`, `judge_unavailable`, `tool_not_granted`, `task_unknown`, `task_expired`, `task_revoked`, `approval_granted`, `approval_denied`, `approval_timeout`, `client_gone`, `store_unavailable`.
 
 ## 6. Data model (PostgreSQL, `synchronous_commit=on`)
 | Table | Columns that matter | Notes |

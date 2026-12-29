@@ -155,6 +155,7 @@ The latency target rests on a measurement: an untrained encoder of the planned s
 |---|---|---|---|
 | Are the targets in AC-11 to AC-13 and AC-20 accepted? | Repository owner | Before T-1 | Yes, all of them (2026-12-30) |
 | Three checks need a web page and cannot run without one: WCAG 2.2 AA (axe, keyboard), script text in a tool's output, and the content policy. Proposal: keep them unchanged as conditions for the owner's page, and let them not hold up milestone 1. Accepted? | Repository owner | Before T-8 | Yes (2026-12-30) |
+| Shadow mode (FR-11): is it off by default, and does it still block when the store is down (AC-7), when no log entry can be written? | Repository owner | Before T-5 | |
 | Will the repository be public in the end? Recruiters can only read it then | Repository owner | Before T-17 | |
 
 ## Gate S checklist

@@ -1,5 +1,5 @@
 # PLAN: agent action gate
-PRD: ./PRD.md · Spec: ./SPEC.md · Design: ./DESIGN.md · Base commit: set when the approved spec is committed · Branch: engos/agent-action-gate
+PRD: ./PRD.md · Spec: ./SPEC.md · Design: ./DESIGN.md · Base commit: 91e7c2d · Branch: engos/agent-action-gate
 
 ## Milestones
 Each one ends in something that runs, with a README and a changelog, so the work can stop there. Why each one matters is in [PRD.md](./PRD.md). Finish one milestone, with its demo, before starting a task of the next, even where the dependencies would allow it.
@@ -13,7 +13,7 @@ Each one ends in something that runs, with a README and a changelog, so the work
 ## Tasks
 | ID | Owner agent | Goal | owned_paths | Depends on | ACs | Tests required | Parallel-safe | Size | Status |
 |---|---|---|---|---|---|---|---|---|---|
-| T-1 | backend_engineer | Skeleton, locked dependencies, contracts and reason codes, ADR files | pyproject.toml, uv.lock, Makefile, .gitignore, src/gate/__init__.py, src/gate/cli.py, src/gate/contracts/, docs/adr/, tests/unit/contracts/ | – | AC-1 | contract | no | M | todo |
+| T-1 | backend_engineer | Skeleton, locked dependencies, contracts and reason codes, ADR files | pyproject.toml, uv.lock, Makefile, .gitignore, src/gate/__init__.py, src/gate/cli.py, src/gate/contracts/, docs/adr/, tests/unit/contracts/ | – | AC-1 | contract | no | M | done |
 | T-2 | backend_engineer | PostgreSQL store, SQL files, hash chain with several writers, heartbeat, `gate audit verify`, `gate audit head` and `gate audit list`; first measure writes per second (A-4) | src/gate/store/, tests/unit/store/ | T-1 | AC-8, AC-17 | unit, two writers at once, kill test | yes | M | todo |
 | T-3 | data_engineer | Fetch TS-Bench by revision and checksum, build the gate view, regroup splits by request | src/gate/data/, configs/data.toml, tests/unit/data/ | T-1 | AC-9 | unit, repeat run | yes | M | todo |
 | T-4 | backend_engineer | Tasks API: keys, tokens, grants, lifetime, revoke | src/gate/api/, tests/unit/api/ | T-2 | AC-1, AC-2, AC-4 | unit, permission cases | yes | M | todo |

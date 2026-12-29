@@ -1,0 +1,63 @@
+[project]
+name = "agent-action-gate"
+version = "0.1.0"
+description = "A checkpoint between an AI agent and its tools: allow, hold or block each call"
+requires-python = ">=3.13,<3.14"
+dependencies = [
+    "fastmcp>=4.2.12,<5",
+    "numpy>=2.6,<3",
+    "onnxruntime>=1.32,<2",
+    "opentelemetry-exporter-otlp-proto-http>=1.46.2,<2",
+    "opentelemetry-sdk>=1.46.2,<2",
+    "prometheus-client>=0.27,<1",
+    # "binary" ships libpq, so nothing has to be installed on the host.
+    "psycopg[binary]>=3.3.11,<4",
+    "pydantic>=2.14.4,<3",
+    "scikit-learn>=1.10,<2",
+    "starlette>=1.11.2,<2",
+    # transformers 5 needs tokenizers below 0.24; the gate must read text as training did.
+    "tokenizers>=0.23.1,<0.24",
+    "uvicorn>=0.58,<1",
+]
+
+[project.scripts]
+gate = "gate.cli:main"
+
+[dependency-groups]
+dev = ["mypy>=2.5,<3", "pytest>=9.2,<10", "ruff>=0.17.8,<0.18"]
+# Training and export only. Not installed by default and never in the gate's container.
+train = [
+    "onnx>=1.24,<2",
+    "onnxscript>=0.7.2,<1",
+    "torch==2.16.0",
+    "transformers>=5.27.1,<6",
+]
+
+[build-system]
+requires = ["uv_build>=0.12,<0.13"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "gate"
+
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+extend-select = ["B", "I", "S", "UP"]
+
+[tool.ruff.lint.per-file-ignores]
+# Asserts are how pytest works; the tokens in tests are made up.
+"tests/**" = ["S101", "S105", "S106"]
+
+[tool.mypy]
+strict = true
+files = ["src", "tests"]
+mypy_path = ["src"]
+explicit_package_bases = true
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--import-mode=importlib --strict-markers --strict-config"
+filterwarnings = ["error"]

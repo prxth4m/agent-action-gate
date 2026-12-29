@@ -1,0 +1,23 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.mypy_cache/
+.pytest_cache/
+.ruff_cache/
+/build/
+/dist/
+
+# Downloaded or generated: data, models and training runs are never committed
+/data/
+/models/
+/runs/
+
+# Secrets and local settings
+.env
+.env.*
+!.env.example
+*.key
+
+# Agent session state
+.omc/
