@@ -17,7 +17,7 @@ A failure never turns into `allow`. A judge that fails or needs more than 1 s me
 ## Consequences
 - Positive: no failure lets a call through that the rules alone would not allow (FR-6).
 - Negative: a database outage stops every agent.
-- Exception: shadow mode (FR-11) forwards calls that would be held or blocked. Its default, and what it does when the store is down, are open questions in the SPEC, due before T-5.
+- Exception: shadow mode (FR-11) forwards calls that would be held or blocked. It is off by default, and it still blocks when the store is down, because the decision could not be logged (the owner's decision, 2026-12-30).
 
 ## Revisit when
 Never without the owner. This is the main promise of the gate.

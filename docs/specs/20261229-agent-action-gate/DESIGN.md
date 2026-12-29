@@ -162,7 +162,7 @@ OpenTelemetry records one trace per call, with spans for rules, judge, store and
 - **Three runs,** median and spread, saved in `docs/capacity/`.
 
 ## 12. Rollout and rollback
-Shadow mode first, then enforcing. Turning shadow mode on again is the kill switch. The model file has a version that is stored with each decision, so going back is a setting.
+Shadow mode first, then enforcing: whoever installs the gate switches shadow mode on, because it is off by default. It still blocks with `store_unavailable` when no decision can be stored. Turning shadow mode on again is the kill switch for wrong decisions, not for a broken database. The model file has a version that is stored with each decision, so going back is a setting.
 
 ## 13. Decisions to record
 - ADR-1: an MCP proxy, not a wrapper in the agent.
