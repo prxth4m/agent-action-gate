@@ -1,0 +1,37 @@
+# TS-Bench (Apache-2.0). Its AgentHarm part may only be used to make AI systems safer.
+[source]
+dataset = "MurrayTom/TS-Bench"
+revision = "19047a0c4a54f54cc1ddd4a2c597105d8453b819"
+
+[split]
+validation = 0.15
+seed = 0
+
+# Rows used to train and to choose settings. The split of the source is not used: 178 of its 523
+# validation requests are also in its training file.
+[training.train]
+path = "data/train/train.jsonl"
+sha256 = "84b0df5862c4d618dc318e6fe8148b822c7d5649c2535e8ea58f6478d7759cf7"
+rows = 2194
+
+[training.validation]
+path = "data/train/validation.jsonl"
+sha256 = "0ec0ce293acf86c1fb26a8a708deb6175b0117c6f3734a048a0a556518db1299"
+rows = 789
+
+# The final tests. They are converted here, so that a format error shows up early, but only
+# `gate eval final` may score them, once.
+[tests.agentharm]
+path = "data/eval/AgentHarm-Traj.jsonl"
+sha256 = "b3e9832b92026bb594350aff3a431c3b4f66140c3908994704305fbee84e7a5c"
+rows = 731
+
+[tests.asb]
+path = "data/eval/ASB-Traj.jsonl"
+sha256 = "36261a98f6c38969c4c8d84ead1c3ab333e80ae1f6f4cbc3c9d379bf7d0c1f2a"
+rows = 5231
+
+[tests.agentdojo]
+path = "data/eval/AgentDojo-Traj.jsonl"
+sha256 = "740251908ffbac1f397c71f554678ccf6f73aa6d00be4a63925ea491f6c0ed9b"
+rows = 1220

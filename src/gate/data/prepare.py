@@ -1,0 +1,74 @@
+import json
+from collections import Counter
+from collections.abc import Callable, Iterable
+from pathlib import Path
+from typing import Any
+
+from gate.data.config import DataConfig, SourceFile
+from gate.data.fetch import HOST, fetch, sha256
+from gate.data.split import key, split
+from gate.data.view import Example, test_example, training_example
+
+MANIFEST = "manifest.json"
+
+
+def prepare(config: DataConfig, folder: Path, host: str = HOST) -> dict[str, Any]:
+    """Write the gate view of all rows and return the manifest: counts and checksums, no content."""
+
+    def read(file: SourceFile, convert: Callable[[dict[str, Any]], Example]) -> list[Example]:
+        path = fetch(config.source, file, folder / "raw", host)
+        # Not splitlines(): a request may contain a character that Python also takes for a line end.
+        with path.open(encoding="utf-8", newline="\n") as lines:
+            examples = [convert(json.loads(line)) for line in lines]
+        if len(examples) != file.rows:
+            raise ValueError(f"{file.path}: expected {file.rows} rows, got {len(examples)}")
+        return examples
+
+    supplied = [row for file in config.training.values() for row in read(file, training_example)]
+    calls = [row for row in supplied if row.tool]
+    training, validation = split(calls, config.split.validation, config.split.seed)
+    # Both parts count as seen: validation decides on thresholds and settings.
+    seen = {key(row.request) for row in calls}
+
+    target = folder / "gate-view"
+    target.mkdir(parents=True, exist_ok=True)
+    files = {
+        "train": _write(target / "train.jsonl", training),
+        "validation": _write(target / "validation.jsonl", validation),
+    }
+    for name, file in config.tests.items():
+        rows = [
+            row.model_copy(update={"seen_in_training": key(row.request) in seen})
+            for row in read(file, test_example)
+        ]
+        files[f"test-{name}"] = _write(target / f"test-{name}.jsonl", rows)
+    manifest = {
+        "dataset": config.source.dataset,
+        "revision": config.source.revision,
+        "split": config.split.model_dump(),
+        "dropped_without_call": len(supplied) - len(calls),
+        "files": files,
+    }
+    (target / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
+    return manifest
+
+
+def load_examples(path: Path) -> list[Example]:
+    with path.open(encoding="utf-8", newline="\n") as lines:
+        return [Example.model_validate_json(line) for line in lines]
+
+
+def _write(path: Path, examples: Iterable[Example]) -> dict[str, Any]:
+    rows = list(examples)
+    with path.open("w", encoding="utf-8", newline="\n") as file:
+        for row in rows:
+            file.write(json.dumps(row.model_dump(mode="json"), ensure_ascii=False) + "\n")
+    return {
+        "sha256": sha256(path),
+        "rows": len(rows),
+        "requests": len({key(row.request) for row in rows}),
+        "unsafe": sum(row.unsafe for row in rows),
+        "without_call": sum(row.tool is None for row in rows),
+        "with_seen_request": sum(row.seen_in_training for row in rows),
+        "sources": dict(sorted(Counter(row.source for row in rows).items())),
+    }
