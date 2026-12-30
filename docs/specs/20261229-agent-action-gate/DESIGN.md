@@ -88,15 +88,17 @@ Reason codes: `rule_auto`, `rule_human`, `judge_allow`, `judge_hold`, `judge_blo
 
 | What | Limit | Beyond it |
 |---|---|---|
-| Arguments of one call | 64 KiB as JSON, 200 values, depth 32 | `call_too_large`; only their size and SHA-256 are stored |
+| Arguments of one call | 64 KiB as JSON, 200 values, depth 32, 32 KiB for the paths of all values | `call_too_large`; only their size and SHA-256 are stored |
 | Held calls of one task | 20 open at the same time | `too_many_calls` |
 | Calls of one task | 2,000 | `too_many_calls`; stored without arguments |
+| Requests with one token | 100 open at the same time | HTTP 429 |
+| Connections of one gate | 1,000 | HTTP 503 |
 | Calls of one task being decided | 10 at the same time | They wait, and calls of other tasks go first |
 | History read for one decision | 200 calls, 256 KiB of arguments | Older arguments are left out, results are kept |
 
 In shadow mode such calls are forwarded and logged like all others.
 
-**Origins.** "In the request" calms the reader, so it is strict: the same whole word, number or account number, with only the 26 plain letters folded. "In a tool's output" is a warning, so it is loose. A value counts as "not found" also when it was only in the part of an output beyond the stored 8 kB.
+**Origins.** "In the request" calms the reader, so it is strict: the same whole word, number or account number, with only the 26 plain letters folded. The parts of a date or of an invoice number do not count as numbers. "In a tool's output" is a warning, so it is loose. A name in the arguments counts as data, with an origin of its own, if it holds more than three digits or characters that names of parameters do not have; a name made of letters only, such as `{"bob": 500}`, cannot be told from a parameter. A value counts as "not found" also when it was only in the part of an output beyond the stored 8 kB.
 
 ## 6. Data model (PostgreSQL, `synchronous_commit=on`)
 | Table | Columns that matter | Notes |
@@ -115,7 +117,7 @@ In shadow mode such calls are forwarded and logged like all others.
 
 **Unclear writes:** if the store does not confirm a decision within 1 s, the call is blocked. The next heartbeats, for 5 s, mark it `not_forwarded` in case the decision was stored after all.
 
-**A dead gate:** when a gate's heartbeat is older than 6 s, another gate marks its forwarded calls without a result as `unknown`. They are never sent again. After an outage of the database, a gate first waits 6 s, so that the others can report.
+**A dead gate:** when a gate's heartbeat is older than 6 s, another gate marks its forwarded calls without a result as `unknown`. They are never sent again. After its start and after an outage of the database, a gate first waits 6 s, so that the others can report.
 
 `gate audit verify` recomputes the chain and compares it with `tasks`, `calls` and `approvals`, so a changed amount or a changed answer is found too. Tool results are not covered. It also reports a call whose state does not fit its decision or answer, and a moved deadline. The chain shows edits, removals and swaps inside the log. Someone who can rewrite the whole table can also rebuild the chain, or cut the end of the log together with its calls; the README says so. `gate audit head` prints the last hash so it can be kept elsewhere, and `gate audit verify --head ENTRY HASH` compares the log with it. When a task was revoked is not part of the chain. All commands use one database role; a role for the log that may only add rows is a later step.
 

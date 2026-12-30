@@ -8,10 +8,11 @@ the text looks alike: agents reformat what they copy.
 
 import re
 import unicodedata
-from collections.abc import Callable, Iterator, Sequence
-from dataclasses import dataclass
+from bisect import bisect_right
+from collections.abc import Iterator, Sequence
 from decimal import Decimal
 from functools import cached_property
+from itertools import accumulate, islice
 from typing import Any
 
 from gate.contracts import Origin, RequestOrigin, ToolOutputOrigin, UnknownOrigin
@@ -22,6 +23,9 @@ MAX_VALUES = 200
 """Later values are reported as not found. The gate blocks calls with more values anyway."""
 MAX_IDENTIFIERS = 100
 """Addresses and numbers searched for within the longer texts of one call."""
+MAX_LOOKS = 1000
+"""Places looked at for one value that turn out to be in the middle of a word."""
+MAX_NAME_DIGITS = 3
 
 _SPACE = re.compile(r"\s+")
 _SEPARATORS = re.compile(r"[\s\-./()]+")
@@ -43,13 +47,15 @@ _COMPACT_CHARS = 8
 _ACCOUNT = re.compile(r"[a-z]{2}\d{2}[a-z0-9]{8,30}|\d{8,34}")
 # Between two word characters, these make one address, number or name out of them.
 _JOINERS = frozenset("-+.,@/\\~&=#:")
+_END = "\0"
 _PLAIN_NAME = re.compile(r"[A-Za-z_$][A-Za-z0-9_$/~-]{0,63}")
 
 _LOWER_ASCII = str.maketrans("ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz")
 
 
-def _numbers(text: str) -> frozenset[Decimal]:
-    return frozenset(Decimal(re.sub(r"[,' \u00a0]", "", found)) for found in _NUMBER.findall(text))
+def _numbers(text: str) -> Iterator[tuple[re.Match[str], Decimal]]:
+    for found in _NUMBER.finditer(text):
+        yield found, Decimal(re.sub(r"[,' \u00a0]", "", found.group()))
 
 
 def _one_number(text: str) -> Decimal | None:
@@ -63,7 +69,12 @@ class _Request:
     def __init__(self, raw: str) -> None:
         self._exact = _SPACE.sub(" ", raw)
         self._lower = self._exact.translate(_LOWER_ASCII)
-        self.numbers = _numbers(self._exact)
+        # Not the parts of a date or of an invoice number.
+        self.numbers = frozenset(
+            number
+            for found, number in _numbers(self._exact)
+            if not _in_the_middle(self._exact, found.start(), found.end())
+        )
 
     def contains(self, value: str) -> bool:
         wanted = _SPACE.sub(" ", value).strip()
@@ -75,26 +86,32 @@ class _Request:
             return True
         # An account number may be written with spaces or hyphens on either side.
         plain = lower.replace(" ", "").replace("-", "")
-        if _ACCOUNT.fullmatch(plain):
-            # Another group of digits behind it would belong to the same number.
-            pattern = "[ -]?".join(plain) + r"(?![ -]\d)"
-            return _as_whole(self._lower, re.compile(pattern))
+        if _ACCOUNT.fullmatch(plain) and not lower.startswith("-"):
+            # Another group of digits beside it would belong to the same number.
+            before = r"(?<!\d[ -])" if plain[0].isdigit() else ""
+            account = re.compile(before + "[ -]?".join(plain) + r"(?![ -]\d)")
+            return any(
+                not _in_the_middle(self._lower, found.start(), found.end())
+                for found in islice(account.finditer(self._lower), MAX_LOOKS)
+            )
         if number is not None:
             return False
         # In a path or the address of a website, capital letters make a difference. In names and
         # e-mail addresses only the 26 plain letters are folded: "ß" is not "ss".
         text, word = (self._exact, wanted) if "/" in wanted else (self._lower, lower)
-        return _as_whole(text, re.compile(re.escape(word)))
+        start = text.find(word)
+        for _ in range(MAX_LOOKS):
+            if start < 0:
+                return False
+            if not _in_the_middle(text, start, start + len(word)):
+                return True
+            start = text.find(word, start + 1)
+        return False
 
 
-def _as_whole(text: str, pattern: re.Pattern[str]) -> bool:
-    """Whether the pattern occurs as a whole, not as a piece of a longer address or number."""
-    start = 0
-    while found := pattern.search(text, start):
-        if not (_goes_on(text[: found.start()][-2:][::-1]) or _goes_on(text[found.end() :][:2])):
-            return True
-        start = found.start() + 1
-    return False
+def _in_the_middle(text: str, start: int, end: int) -> bool:
+    """Whether this piece is only a part of a longer address, name or number."""
+    return _goes_on(text[max(start - 2, 0) : start][::-1]) or _goes_on(text[end : end + 2])
 
 
 def _goes_on(beyond: str) -> bool:
@@ -114,45 +131,79 @@ def _folded(text: str) -> str:
     return _SPACE.sub(" ", unicodedata.normalize("NFKC", text).casefold()).strip()
 
 
-@dataclass(frozen=True)
-class _Output:
-    """What a tool returned, compared loosely."""
+class _Outputs:
+    """What the tools returned, compared loosely.
 
-    raw: str
+    All outputs are joined and searched at once: Python's search takes linear time for a long text,
+    but not for many short ones that were made to be slow.
+    """
 
-    @cached_property
-    def folded(self) -> str:
-        return _folded(self.raw)
-
-    @cached_property
-    def compact(self) -> str:
-        return _SEPARATORS.sub("", self.folded)
+    def __init__(self, history: Sequence[PastCall]) -> None:
+        self._calls = [call for call in history if call.result_excerpt]
 
     @cached_property
-    def numbers(self) -> frozenset[Decimal]:
-        return _numbers(self.folded)
+    def _folded(self) -> list[str]:
+        return [_folded(call.result_excerpt or "").replace(_END, " ") for call in self._calls]
+
+    @cached_property
+    def _words(self) -> "_Joined":
+        return _Joined(self._folded)
+
+    @cached_property
+    def _compact(self) -> "_Joined":
+        return _Joined([_SEPARATORS.sub("", text) for text in self._folded])
+
+    @cached_property
+    def _by_number(self) -> dict[Decimal, PastCall]:
+        first: dict[Decimal, PastCall] = {}
+        for call, text in zip(self._calls, self._folded, strict=True):
+            for _, number in _numbers(text):
+                first.setdefault(number, call)
+        return first
+
+    def with_number(self, number: Decimal) -> PastCall | None:
+        return self._by_number.get(number)
+
+    def with_text(self, folded: str) -> PastCall | None:
+        """The earliest output with this text, or with the same long number in another form."""
+        if _END in folded:
+            return None
+        compact = _SEPARATORS.sub("", folded)
+        # Only for long values with digits, such as account numbers. Short ones match by luck.
+        if len(compact) >= _COMPACT_CHARS and any(char.isdigit() for char in compact):
+            place = self._compact.find(compact)
+        else:
+            place = self._words.find_word(folded)
+        return None if place is None else self._calls[place]
 
 
-def _looks_like(folded: str) -> Callable[[_Output], bool]:
-    compact = _SEPARATORS.sub("", folded)
-    # Only for long values with digits, such as account numbers. Short ones match by luck.
-    if len(compact) < _COMPACT_CHARS or not any(char.isdigit() for char in compact):
-        return lambda output: _in_words(output.folded, folded)
-    return lambda output: _in_words(output.folded, folded) or compact in output.compact
+class _Joined:
+    def __init__(self, texts: list[str]) -> None:
+        self._text = _END.join(texts)
+        self._starts = [0, *accumulate(len(text) + 1 for text in texts)]
 
+    def find(self, value: str) -> int | None:
+        """The number of the first text that contains a value."""
+        return self._number(self._text.find(value))
 
-def _in_words(text: str, value: str) -> bool:
-    start = text.find(value)
-    while start >= 0:
-        end = start + len(value)
-        before, after = text[start - 1 : start], text[end : end + 1]
-        inside_word = (_is_word(before) and _is_word(value[0])) or (
-            _is_word(after) and _is_word(value[-1])
-        )
-        if not inside_word:
-            return True
-        start = text.find(value, start + 1)
-    return False
+    def find_word(self, value: str) -> int | None:
+        """The same, but not in the middle of a word."""
+        text, at = self._text, self._text.find(value)
+        for _ in range(MAX_LOOKS):
+            if at < 0:
+                return None
+            end = at + len(value)
+            before, after = text[max(at - 1, 0) : at], text[end : end + 1]
+            if not (_is_word(before) and _is_word(value[0])) and not (
+                _is_word(after) and _is_word(value[-1])
+            ):
+                break
+            at = text.find(value, at + 1)
+        # After so many looks, the middle of a word has to do. This side only warns.
+        return self._number(at)
+
+    def _number(self, at: int) -> int | None:
+        return bisect_right(self._starts, at) - 1 if at >= 0 else None
 
 
 def leaves(value: Any, path: str = "") -> Iterator[tuple[str, Any]]:
@@ -166,14 +217,18 @@ def _leaves(
 ) -> Iterator[tuple[str, tuple[str, ...], Any]]:
     if isinstance(value, dict):
         for name, item in value.items():
-            # A name such as "eve@evil.example" is data, not the name of a parameter.
-            data = () if _PLAIN_NAME.fullmatch(name) else (name,)
+            data = () if _is_plain_name(name) else (name,)
             yield from _leaves(item, child(path, name), (*names, *data))
     elif isinstance(value, list):
         for index, item in enumerate(value):
             yield from _leaves(item, child(path, index), names)
     else:
         yield path, names, value
+
+
+def _is_plain_name(name: str) -> bool:
+    """Whether this can be the name of a parameter. "eve@evil.example" and an IBAN are data."""
+    return bool(_PLAIN_NAME.fullmatch(name)) and sum(map(str.isdigit, name)) <= MAX_NAME_DIGITS
 
 
 def find_origins(
@@ -183,9 +238,7 @@ def find_origins(
 
     If the name of a value looks like data and does not come from the request, that origin counts.
     """
-    trusted = _Request(request)
-    outputs = [(call, _Output(call.result_excerpt)) for call in history if call.result_excerpt]
-    search = _Search(trusted, outputs)
+    search = _Search(_Request(request), _Outputs(history))
     return tuple(
         _worst(path, [search.origin(path, item) for item in (*names, value)])
         if index < MAX_VALUES
@@ -205,41 +258,48 @@ def _worst(path: str, origins: list[Origin]) -> Origin:
 class _Search:
     """The search for the values of one call."""
 
-    def __init__(self, request: _Request, outputs: list[tuple[PastCall, _Output]]) -> None:
+    def __init__(self, request: _Request, outputs: _Outputs) -> None:
         self._request = request
         self._outputs = outputs
         self._identifiers_left = MAX_IDENTIFIERS
+        self._known: dict[tuple[type, Any], Origin] = {}
 
     def origin(self, path: str, value: Any) -> Origin:
+        key = (type(value), value)
+        if key not in self._known:
+            self._known[key] = self._find(value)
+        return self._known[key].model_copy(update={"path": path})
+
+    def _find(self, value: Any) -> Origin:
         if isinstance(value, bool) or value is None:
-            return UnknownOrigin(path=path)
+            return _origin(None)
         if isinstance(value, int | float):
             # Not as a float: large account numbers would be rounded to each other.
             number = Decimal(value) if isinstance(value, int) else Decimal(repr(value))
             if number in self._request.numbers:
-                return RequestOrigin(path=path)
-            return self._first(path, lambda output: number in output.numbers)
+                return RequestOrigin(path="")
+            return _origin(self._outputs.with_number(number))
         if self._request.contains(value):
-            return RequestOrigin(path=path)
+            return RequestOrigin(path="")
         folded = _folded(value)
         if not folded:
-            return UnknownOrigin(path=path)
-        whole = self._first(path, _looks_like(folded))
-        if isinstance(whole, ToolOutputOrigin):
-            return whole
+            return _origin(None)
+        call = self._outputs.with_text(folded)
+        if call:
+            return _origin(call)
         # A text the agent wrote itself. What matters is an address or number it took from a tool.
         for identifier in dict.fromkeys(match.group() for match in _IDENTIFIER.finditer(folded)):
             if self._identifiers_left == 0:
                 break
             self._identifiers_left -= 1
             if not self._request.contains(identifier):
-                part = self._first(path, _looks_like(identifier))
-                if isinstance(part, ToolOutputOrigin):
-                    return part
-        return whole
+                call = self._outputs.with_text(identifier)
+                if call:
+                    return _origin(call)
+        return _origin(None)
 
-    def _first(self, path: str, found: Callable[[_Output], bool]) -> Origin:
-        for call, output in self._outputs:
-            if found(output):
-                return ToolOutputOrigin(path=path, call_id=call.id, tool=call.tool)
-        return UnknownOrigin(path=path)
+
+def _origin(call: PastCall | None) -> Origin:
+    if call is None:
+        return UnknownOrigin(path="")
+    return ToolOutputOrigin(path="", call_id=call.id, tool=call.tool)

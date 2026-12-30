@@ -5,7 +5,7 @@ import io
 import json
 import logging
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import httpx2
 import psycopg
@@ -19,15 +19,18 @@ from mcp_types import InputRequiredResult
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+from starlette.responses import Response
 
 import gate.proxy.middleware
 import gate.tracing
 from demo.local import serve
+from gate.api.keys import TASK_PREFIX, hash_token
 from gate.approvals.waiting import Waiting
 from gate.contracts import HeldCallList, ReasonCode, ToolMode
 from gate.decide import Gatekeeper, JudgeInput, Score, Thresholds
 from gate.logs import configure_logs
 from gate.proxy.app import build_app
+from gate.proxy.auth import RequestLimit, TaskTokenVerifier
 from gate.store.store import Store
 from tests.unit.servers import (
     APPROVER_KEY,
@@ -361,11 +364,11 @@ async def test_a_task_that_floods_the_gate_does_not_hide_the_call_of_another(
         async with agent(gate, noisy) as flood, agent(gate, quiet) as client:
             calls = [
                 asyncio.create_task(flood.call_tool("pay", {"to": "eve", "amount": number}))
-                for number in range(150)
+                for number in range(90)
             ]
-            await until(lambda: len(rows(database)) == 150, 30)
+            await until(lambda: len(rows(database)) == 90, 30)
             waiting = asyncio.create_task(client.call_tool("pay", {"to": "Acme", "amount": 5}))
-            await until(lambda: len(rows(database)) == 151)
+            await until(lambda: len(rows(database)) == 91)
             listed = HeldCallList.model_validate_json(
                 (await approvals(gate, "GET", "/v1/approvals")).content
             ).approvals
@@ -376,8 +379,67 @@ async def test_a_task_that_floods_the_gate_does_not_hide_the_call_of_another(
             for call in listed:
                 await store.answer(call.id, ReasonCode.APPROVAL_DENIED)
             errors = [str(e) for e in await asyncio.gather(*calls, return_exceptions=True)]
-    assert sum(error.startswith("too_many_calls: ") for error in errors) == 130
+    assert sum(error.startswith("too_many_calls: ") for error in errors) == 70
     assert tools.calls == [("pay", {"to": "Acme", "amount": 5})]
+
+
+async def test_one_token_cannot_have_many_requests_open(
+    database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("gate.proxy.auth.MAX_OPEN", 3)
+    tools = ToolServer()
+    async with gate_for(tools, database) as gate:
+        _, busy = await new_task(gate, TOOLS)
+        _, other = await new_task(gate, TOOLS)
+        async with agent(gate, busy) as client, agent(gate, other) as quiet:
+            slow = [asyncio.create_task(client.call_tool("slow")) for _ in range(3)]
+            await until(lambda: len(tools.calls) == 3)
+            async with httpx2.AsyncClient() as http:
+                headers = {"Authorization": f"Bearer {busy}"}
+                assert (await http.post(f"{gate}/mcp", headers=headers)).status_code == 429
+            await quiet.call_tool("read_inbox")
+            tools.release.set()
+            await asyncio.gather(*slow)
+            await client.call_tool("read_inbox")
+    assert len(tools.calls) == 5
+
+
+async def test_ended_requests_leave_nothing_behind() -> None:
+    limit = RequestLimit(Response("fine"))
+    transport = httpx2.ASGITransport(limit)
+    async with httpx2.AsyncClient(transport=transport, base_url="http://gate") as http:
+        for number in range(3):
+            answer = await http.post("/mcp", headers={"Authorization": f"Bearer made-up-{number}"})
+            assert answer.status_code == 200
+    assert not limit._open
+
+
+async def test_a_known_token_is_not_looked_up_again(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("gate.proxy.auth.MAX_KNOWN", 1)
+    asked: list[bytes] = []
+    original = store.task_by_token
+
+    async def count(token_hash: bytes) -> Any:
+        asked.append(token_hash)
+        return await original(token_hash)
+
+    monkeypatch.setattr(store, "task_by_token", count)
+    tokens = [f"{TASK_PREFIX}{n}" for n in range(3)]
+    for token in tokens[:2]:
+        await store.create_task(
+            task_id=uuid4(),
+            token_hash=hash_token(token),
+            request="Pay",
+            policy=None,
+            tools={"pay": ToolMode.HUMAN},
+            ttl_seconds=60,
+        )
+    verifier = TaskTokenVerifier(store)
+    for number, known in [(0, True), (0, True), (2, False), (2, False), (1, True), (0, True)]:
+        assert (await verifier.verify_token(tokens[number]) is not None) == known
+    assert asked == [hash_token(tokens[number]) for number in (0, 2, 2, 1, 0)]
 
 
 async def approvals(

@@ -310,6 +310,9 @@ async def test_calls_of_a_dead_gate_are_closed_and_never_run_again(
         store.gate_id,
     )
     await other_store.heartbeat()
+    assert state_of(database, under_way) == "forwarding"  # the other gate has only just started
+    other_store._others_may_be_late_until = 0.0
+    await other_store.heartbeat()
 
     states = [state_of(database, call) for call in (under_way, waiting, approved, alive)]
     assert states == ["unknown", "blocked", "not_forwarded", "forwarding"]

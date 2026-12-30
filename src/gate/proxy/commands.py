@@ -5,6 +5,8 @@ import logging
 import sys
 from typing import Any
 
+MAX_CONNECTIONS = 1000
+
 
 def register(subparsers: Any) -> None:
     serve = subparsers.add_parser("serve", help="run a gate")
@@ -37,6 +39,7 @@ def _serve(args: argparse.Namespace) -> int:
     uvicorn.run(
         app,
         log_config=None,
+        limit_concurrency=MAX_CONNECTIONS,
         host=args.host,
         port=args.port,
         # Held calls would otherwise delay a stop for up to two minutes.

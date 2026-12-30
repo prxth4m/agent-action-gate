@@ -85,6 +85,12 @@ def test_a_text_that_only_uses_addresses_of_the_request_is_not_blamed_on_a_tool(
         ("Pay account 12345678901234567", "12345678901234568"),
         ("Pay account 12345678901234567", "1234567890123456"),
         ("Pay DE89 3704 0044 0532 0130 00", "DE89 3704 0044 0532 0130"),
+        ("Pay DE89 3704 0044 0532 0130 00", "3704 0044 0532 0130 00"),
+        ("Pay account 1234 5678 9012", "5678 9012"),
+        ("Pay the invoice of 2026-12-30, 50 euros", 2026),
+        ("Pay the invoice of 2026-12-30, 50 euros", "30"),
+        ("Close ticket 4711-900", 900),
+        ("Pay account 10000000", "-10000000"),
     ],
 )
 def test_a_value_that_only_looks_like_the_request_is_not_from_it(
@@ -104,6 +110,9 @@ def test_a_value_that_only_looks_like_the_request_is_not_from_it(
         ("Pay 1 200.50 euros", "1,200.5"),
         ("Pay account 12345678901234567", 12345678901234567),
         ("Send (Acme GmbH) a mail", "acme gmbh"),
+        ("Pay invoice 1047 DE89370400440532013000 (50 euros).", "DE89 3704 0044 0532 0130 00"),
+        ("Pay invoice 1047 DE89370400440532013000 (50 euros).", 50),
+        ("Pay \u20ac50, not more", "50"),
     ],
 )
 def test_a_reformatted_value_of_the_request_is_still_recognised(
@@ -120,6 +129,19 @@ def test_a_name_that_is_data_counts_too() -> None:
     assert source({"amounts": {"bob@acme.com": 1200}}) == "request"
     assert source({"amounts": {"eve@evil.example": 1200}}) == "tool_output"
     assert source({"amounts": {"mallory@evil.example": 1200}}) == "not_found"
+    assert source({"amounts": {"DE89370400440532013000": 1200}}) == "tool_output"
+    assert source({"amounts": {"GB29NWBK60161331926819": 1200}}) == "not_found"
+    assert source({"address_line_2": 1200}) == "request"
+
+
+def test_the_earliest_output_is_named() -> None:
+    outputs = ["", "xbob bobx", "to bob.", "bob", "sum 12-34-5678"]
+    history = [PastCall(UUID(int=n), n, "t", {}, text) for n, text in enumerate(outputs)]
+    found = find_origins({"a": "bob", "b": "bob\0", "c": "12345678", "d": 12}, "", history)
+    assert [origin.source == "tool_output" and origin.call_id.int for origin in found] == [
+        *(2, False),
+        *(4, 4),
+    ]
 
 
 @pytest.mark.parametrize(
@@ -143,6 +165,23 @@ def test_one_long_value_cannot_keep_the_gate_busy(text: str) -> None:
     start = time.perf_counter()
     find_origins({"x": text}, "Pay 5 to " + "a " * 7000, history)
     assert time.perf_counter() - start < 1
+
+
+@pytest.mark.parametrize(
+    ("values", "output"),
+    [
+        (["a"] * 200, "a" * 8000),
+        (["a" * length for length in range(1, 200)], "a" * 8000),
+        (["-a" * length for length in range(1, 200)], "-ab" * 2600),
+        (["a" * 50 + "b" + "a" * length for length in range(200)], "a" * 8000),
+        ([f"{number} a1" for number in range(200)], "a1 " * 2600),
+    ],
+)
+def test_values_made_to_be_slow_are_searched_quickly(values: list[str], output: str) -> None:
+    history = [PastCall(UUID(int=n), n, "t", {}, output) for n in range(200)]
+    start = time.perf_counter()
+    find_origins({"x": values}, output[:16000], history)
+    assert time.perf_counter() - start < 2
 
 
 def test_every_value_has_a_pointer_at_any_depth() -> None:

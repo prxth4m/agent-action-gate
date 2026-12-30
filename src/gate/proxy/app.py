@@ -21,7 +21,7 @@ from gate.approvals.routes import approval_routes
 from gate.approvals.waiting import Waiting
 from gate.decide import Gatekeeper, Judge, Thresholds
 from gate.metrics import Metrics
-from gate.proxy.auth import TaskTokenVerifier
+from gate.proxy.auth import RequestLimit, TaskTokenVerifier
 from gate.proxy.middleware import GateMiddleware
 from gate.settings import Settings
 from gate.store.store import Store, StoreUnavailable
@@ -84,7 +84,7 @@ def build_app(
             *task_routes(store, settings.keys),
             *approval_routes(store, settings.keys),
             *metrics.routes(),
-            Mount("/", mcp_app),
+            Mount("/", RequestLimit(mcp_app)),
         ],
         exception_handlers=EXCEPTION_HANDLERS,
         lifespan=lifespan,

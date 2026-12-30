@@ -3,11 +3,14 @@
 import hashlib
 from typing import Any
 
+from gate.origin.pointer import child
 from gate.store.chain import canonical_json
 
 MAX_ARGUMENT_BYTES = 64 * 1024
 MAX_VALUES = 200
 MAX_DEPTH = 32
+MAX_PATH_BYTES = 32 * 1024
+"""All JSON Pointers together. Each value is stored with its own, which repeats the names above."""
 
 
 def summary_if_too_large(arguments: dict[str, Any]) -> dict[str, Any] | None:
@@ -23,18 +26,19 @@ def summary_if_too_large(arguments: dict[str, Any]) -> dict[str, Any] | None:
 
 
 def _is_small(arguments: dict[str, Any]) -> bool:
-    values = 0
-    level: list[Any] = [arguments]
+    values = paths = 0
+    level: list[tuple[int, Any]] = [(0, arguments)]
     for _ in range(MAX_DEPTH + 1):
-        below: list[Any] = []
-        for item in level:
+        below: list[tuple[int, Any]] = []
+        for path, item in level:
             if isinstance(item, dict) and item:
-                below += item.values()
+                below += [(path + len(canonical_json(child("", k))), v) for k, v in item.items()]
             elif isinstance(item, list) and item:
-                below += item
+                below += [(path + len(str(index)) + 1, v) for index, v in enumerate(item)]
             else:
                 values += 1
-        if values + len(below) > MAX_VALUES:
+                paths += path
+        if values + len(below) > MAX_VALUES or paths > MAX_PATH_BYTES:
             return False
         if not below:
             return True

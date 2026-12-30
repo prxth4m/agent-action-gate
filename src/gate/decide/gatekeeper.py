@@ -3,6 +3,7 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Collection
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
@@ -20,6 +21,7 @@ from gate.tracing import span
 JUDGE_TIMEOUT_SECONDS = 1.0
 HOLD_SECONDS = 120.0
 MAX_AT_ONCE = 10
+MAX_SEARCHES = 4
 logger = logging.getLogger("gate.decide")
 
 
@@ -57,6 +59,8 @@ class Gatekeeper:
         self._thresholds = thresholds
         self._hold_seconds = hold_seconds
         self._masked_keys = masked_keys
+        # Not the shared threads: name lookups for the database use those as well.
+        self._searches = ThreadPoolExecutor(MAX_SEARCHES, "gate-search")
         self._turns: WeakValueDictionary[bytes, asyncio.Semaphore] = WeakValueDictionary()
 
     async def decide(
@@ -112,7 +116,9 @@ class Gatekeeper:
             with span("gate.origins"):
                 history = await self._store.history(task.id)
                 # In a thread, so that a long text does not stop the calls of other tasks.
-                origins = await asyncio.to_thread(find_origins, arguments, task.request, history)
+                origins = await asyncio.get_running_loop().run_in_executor(
+                    self._searches, find_origins, arguments, task.request, history
+                )
             call = replace(call, origins=tuple(o.model_dump(mode="json") for o in origins))
         if reason is None:
             decision = await self._ask_judge(
@@ -124,12 +130,13 @@ class Gatekeeper:
         else:
             decision = Decision(reason, shadow=self.shadow)
         try:
-            deadline = await self._record(call, decision)
+            try:
+                deadline = await self._record(call, decision)
+            except TooManyCalls:
+                decision = Decision(ReasonCode.TOO_MANY_CALLS, shadow=self.shadow)
+                deadline = await self._record(call, decision)
         except TaskClosed as closed:
             return await self._store_ended(call, closed.reason)
-        except TooManyCalls:
-            decision = Decision(ReasonCode.TOO_MANY_CALLS, shadow=self.shadow)
-            deadline = await self._record(call, decision)
         forward = self.shadow or VERDICT_OF[decision.reason] is Verdict.ALLOW
         return Outcome(call_id, task.id, decision, forward, deadline)
 

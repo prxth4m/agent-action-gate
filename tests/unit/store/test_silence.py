@@ -100,7 +100,8 @@ async def test_after_an_outage_the_other_gates_get_time_to_report(
     store: Store, other_store: Store, database: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     call_id = await decide(store, await add_task(store), ReasonCode.RULE_AUTO)
-    # Nobody could write a heartbeat for longer than a gate may be silent.
+    # Both have been running for a while. Then nobody can write a heartbeat for a long time.
+    other_store._others_may_be_late_until = 0.0
     monkeypatch.setattr(gate.store.store, "DEAD_AFTER", gate.store.store.DEAD_AFTER / 20)
     await asyncio.sleep(0.4)
     await other_store.heartbeat()

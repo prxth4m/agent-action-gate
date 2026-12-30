@@ -492,8 +492,9 @@ class Store:
         await self._writer.run(beat)
         await self._settle_doubtful()
         now = time.monotonic()
-        if self._last_beat + DEAD_AFTER.total_seconds() < now and self._last_beat > 0:
-            # The database was away. The other gates need time to report before they count as dead.
+        if self._last_beat + DEAD_AFTER.total_seconds() < now:
+            # This gate has just started, or the database was away. The others may be late as well
+            # and need time to report before they count as dead.
             self._others_may_be_late_until = now + DEAD_AFTER.total_seconds()
         if now >= self._others_may_be_late_until:
             await self._writer.locked(tidy_dead)

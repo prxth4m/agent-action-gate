@@ -12,7 +12,7 @@ from gate.contracts import ReasonCode, ToolMode, Verdict
 from gate.decide import Gatekeeper, JudgeInput, Outcome, Score, Thresholds
 from gate.store.audit import verify
 from gate.store.records import ForwardState
-from gate.store.store import Store
+from gate.store.store import Store, TooManyCalls
 
 pytestmark = pytest.mark.anyio
 
@@ -159,6 +159,36 @@ async def test_a_call_that_is_too_large_is_blocked_and_not_stored(
     shadow = await call(Gatekeeper(store, shadow=True), tool, value=value)
     assert (shadow.decision.reason, shadow.forward) == (ReasonCode.CALL_TOO_LARGE, True)
     assert (await verify(database)).problem is None
+
+
+async def test_long_names_cannot_multiply_what_is_stored(store: Store, database: str) -> None:
+    await add_task(store)
+    value = {"~" * 20_000: list(range(199))}
+    outcome = await call(Gatekeeper(store), "delete", value=value)
+    assert outcome.decision.reason is ReasonCode.CALL_TOO_LARGE
+    outcome = await call(Gatekeeper(store), "delete", value={"n" * 100: list(range(199))})
+    assert outcome.decision.reason is ReasonCode.RULE_HUMAN
+    assert all(len(entry["origins_json"]) < 100_000 for entry in entries(database))
+
+
+async def test_a_task_that_ends_just_after_its_last_allowed_call_is_logged(
+    store: Store, database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("gate.store.store.MAX_CALLS", 0)
+    task_id = await add_task(store)
+    original = store.record_decision
+
+    async def then_revoke(*args: Any, **kwargs: Any) -> Any:
+        try:
+            return await original(*args, **kwargs)
+        except TooManyCalls:
+            await store.revoke_task(task_id)
+            raise
+
+    monkeypatch.setattr(store, "record_decision", then_revoke)
+    outcome = await call(Gatekeeper(store, shadow=True), "read")
+    assert (outcome.decision.reason, outcome.forward) == (ReasonCode.TASK_REVOKED, False)
+    assert [entry["reason"] for entry in entries(database)] == ["task_revoked"]
 
 
 async def test_the_largest_allowed_call_is_decided_quickly(store: Store) -> None:
