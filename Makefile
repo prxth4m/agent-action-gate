@@ -1,4 +1,4 @@
-.PHONY: setup setup-train lint typecheck test check demo keys
+.PHONY: setup setup-train lint typecheck test slow check demo keys
 
 setup: ## Install the gate and its development tools
 	uv sync --frozen
@@ -17,6 +17,9 @@ typecheck:
 
 test:
 	uv run --frozen pytest -q
+
+slow: ## Tests that wait for real time limits, and the measured delay
+	uv run --frozen pytest -q -m slow -s
 
 check: lint typecheck test
 

@@ -60,5 +60,6 @@ plugins = ["pydantic.mypy"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-addopts = "--import-mode=importlib --strict-markers --strict-config"
+addopts = "--import-mode=importlib --strict-markers --strict-config -m 'not slow'"
+markers = ["slow: takes minutes or measures speed; run with `make slow`"]
 filterwarnings = ["error"]
