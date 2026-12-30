@@ -1,4 +1,4 @@
-.PHONY: setup setup-train lint typecheck test slow check demo keys
+.PHONY: setup setup-train lint typecheck test slow check demo keys capacity
 
 setup: ## Install the gate and its development tools
 	uv sync --frozen
@@ -29,3 +29,6 @@ keys: ## Make the keys and passwords for compose.yaml, once
 
 demo: ## The same task without the gate and with it (ASK=1: you answer, MODEL=folder: the model decides)
 	uv run --frozen python -m demo $(if $(ASK),--ask) $(if $(MODEL),--model "$(MODEL)")
+
+capacity: ## The load test, with one and two gates. Takes hours; leave the machine alone meanwhile
+	uv run --frozen python -m loadtest

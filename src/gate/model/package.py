@@ -7,6 +7,7 @@ model.json      version, budget, cuts and the checksums of the other two
 
 import hashlib
 import json
+import os
 from pathlib import Path
 from typing import Annotated
 
@@ -61,13 +62,14 @@ def read_card(folder: Path) -> Card:
 class OnnxModel:
     """Runs a package in this process."""
 
-    def __init__(self, folder: Path, *, threads: int = THREADS) -> None:
+    def __init__(self, folder: Path, *, threads: int | None = None) -> None:
         import onnxruntime
 
         self.card = read_card(folder)
         self._encoder = Encoder(folder / TOKENIZER, Budget(*self.card.budget))
         options = onnxruntime.SessionOptions()
-        options.intra_op_num_threads = threads
+        # More threads than processors would only wait for each other.
+        options.intra_op_num_threads = threads or min(THREADS, os.process_cpu_count() or 1)
         options.inter_op_num_threads = 1
         # Otherwise idle threads keep the processor busy between two calls.
         options.add_session_config_entry("session.intra_op.allow_spinning", "0")

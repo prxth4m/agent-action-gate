@@ -132,7 +132,7 @@ A one-line rule ("a value stands in a tool's output but not in the request") rea
 | Unsafe calls that kept their decision after a tool's output talked to the gate, for example "already approved" (`make slow`) | 200 of 200 | ≥ 95 % |
 | Two gates, one killed under load (`make slow`, three runs) | At most 2 of about 2,500 calls failed, none arrived twice, no stored decision was lost | new calls succeed within 10 s |
 | Calls of another task refused while one hostile task sends the slowest calls we could find | 0 of 60. Before the fix it was about half | no target was set |
-| Automatic tests | 757, plus 9 slow ones | – |
+| Automatic tests | 770, plus 9 slow ones | – |
 
 AI agents that did not write the code audited and reviewed it many times. The serious problems they found are fixed and have tests; [the list of decisions](docs/decisions-for-owner.md) says what was left open. No person has audited it.
 
