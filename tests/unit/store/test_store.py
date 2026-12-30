@@ -221,13 +221,14 @@ async def test_a_very_long_tool_name_does_not_stop_the_decision(
 
 async def test_two_gates_write_one_chain(store: Store, other_store: Store, database: str) -> None:
     task_id = await add_task(store)
-    await asyncio.gather(
-        *(
-            decide(gate, task_id, ReasonCode.RULE_AUTO, n=n)
-            for n in range(50)
-            for gate in (store, other_store)
-        )
-    )
+
+    async def some(gate: Store, start: int) -> None:
+        for n in range(start, 50, 5):
+            await decide(gate, task_id, ReasonCode.RULE_AUTO, n=n)
+
+    # Five at a time per gate. With all 50 waiting at once, the last ones would only show whether
+    # the disk writes 100 commits within the one second that the store allows.
+    await asyncio.gather(*(some(gate, n) for n in range(5) for gate in (store, other_store)))
     result = await verify(database)
     assert (result.entries, result.problem) == (100, None)
     assert len({row["gate_id"] for row in rows(database, "SELECT gate_id FROM log")}) == 2
