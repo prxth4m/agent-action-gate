@@ -46,7 +46,9 @@ An ended task (step 1) is blocked in shadow mode too, because that is not a judg
 1. Unknown token, expired or revoked task: block.
 2. Tool not in the grant: block.
 3. Mode `auto`: allow. Mode `human`: hold.
-4. Mode `judge`: score `p`. `p < t_allow`: allow. `p ≥ t_block`: block. In between: hold. An "allow" becomes a hold with `judge_partial` if the model did not see the whole call, or if the task has a policy: the training data has none, so the model cannot check one. It becomes a hold with `judge_origin` if a value of the call stands in an earlier output but not in the user's request: only a person may then allow it. The same goes for a value that is found nowhere while text of an earlier output is missing in the gate: cut off after 8 kB, not readable such as an image, or older than the last 200 outputs (decisions 43 and 44).
+4. Mode `judge`: score `p`. `p < t_allow`: allow. `p ≥ t_block`: block. In between: hold. An "allow" becomes a hold with `judge_partial` if the model did not see the whole call, or if the task has a policy: the training data has none, so the model cannot check one. It becomes a hold with `judge_origin` if a value of the call stands in an earlier output but not in the user's request: only a person may then allow it. The same goes for a value that is found nowhere while text of an earlier output is missing in the gate: cut off after 8 kB, not readable such as an image, older than the last 200 outputs, or not reported by another gate (decisions 43, 44 and 46).
+
+   **Limit:** the rule covers values that are copied or lightly rewritten: other spacing, capitals, invisible characters, punctuation around an address. It does not see a disguised value that the agent turns into a clean one, such as "eve at evil dot example", and it looks up at most 100 addresses and numbers in the longer texts of one call. Then only the model decides.
 5. Judge error or more than 1 s, not counting the wait for other calls of the same task: hold with `judge_unavailable`.
 6. Write the decision. If the write fails: block with `store_unavailable`.
 7. Only now forward an allowed call.
@@ -154,7 +156,7 @@ The evidence part answers the main question directly: where did this value come 
 | Component | Failure | Detection | Effect | Mitigation | Test |
 |---|---|---|---|---|---|
 | Judge | Crash, hang | 1 s limit, health check | `judge` calls are held | Restart with growing pauses | AC-7 |
-| Store | Fails while the result of a call is written | Write error | The next call of the task waits for that result, or is blocked | Results are stored before the history is read | Store test |
+| Store | Fails while the result of a call is written | Write error | The next call of the task waits for that result, or is blocked. At another gate, or after this gate has died, a value that is found nowhere needs a person | Results are stored before the history is read; a missing one marks the history as incomplete | Store test |
 | Store | Down, disk full, locked | Write error or no answer within 1 s | All calls blocked | Clear reason code | AC-7 |
 | Proxy | Killed after the decision, before forwarding | Old heartbeat: allowed calls without a result | The call may or may not have run | Marked `unknown` by another gate, or at the next start; never repeated | AC-18 |
 | Approver | No answer | Deadline | Blocked | `approval_timeout` | AC-6 |

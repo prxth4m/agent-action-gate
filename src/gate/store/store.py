@@ -201,23 +201,28 @@ class Store:
     # --- calls and decisions ---------------------------------------------------------------
 
     async def history(self, task_id: UUID) -> list[PastCall]:
-        """The latest calls of a task whose result has a text, oldest first.
+        """The latest calls of a task whose result has a text or lacks one, oldest first.
 
         Results that could not be stored so far are stored first. Otherwise the next call of the
         agent would be judged without the text that it has just read.
 
         Calls without a text tell nothing, and an agent could make so many of them that the outputs
-        it has read would no longer be among the latest.
+        it has read would no longer be among the latest. But a call stays if the agent may have
+        read more than is stored here: the text was cut, or another gate has not reported it.
         """
 
         async def run(conn: Connection) -> list[PastCall]:
             cursor = await conn.execute(
-                "SELECT id, seq, tool, result_excerpt, result_whole,"
+                "SELECT id, seq, tool, result_excerpt,"
+                " result_whole AND NOT unreported AS result_whole,"
                 " CASE WHEN sum(octet_length(args_json))"
                 " OVER (ORDER BY seq DESC) <= %s THEN args_json END AS args_json"
-                " FROM calls WHERE task_id = %s AND result_excerpt ~ '[^[:space:]]'"
+                " FROM calls, LATERAL (SELECT result_excerpt IS NULL"
+                " AND forward_state = 'forwarding' AND gate_id <> %s AS unreported) other_gate"
+                " WHERE task_id = %s"
+                " AND (result_excerpt ~ '[^[:space:]]' OR NOT result_whole OR unreported)"
                 " ORDER BY seq DESC LIMIT %s",
-                (HISTORY_ARGUMENT_BYTES, task_id, HISTORY_CALLS + 1),
+                (HISTORY_ARGUMENT_BYTES, self.gate_id, task_id, HISTORY_CALLS + 1),
             )
             latest = await cursor.fetchall()
             kept = latest[:HISTORY_CALLS]
@@ -518,7 +523,9 @@ class Store:
             await conn.execute(
                 sql.SQL(
                     "UPDATE calls c SET forward_state ="
-                    " CASE forward_state WHEN 'forwarding' THEN 'unknown' ELSE 'not_forwarded' END"
+                    " CASE forward_state WHEN 'forwarding' THEN 'unknown' ELSE 'not_forwarded' END,"
+                    # The agent may have got a result that its gate could not store any more.
+                    " result_whole = forward_state <> 'forwarding'"
                     " WHERE forward_state IN ('approved', 'forwarding') AND {}"
                 ).format(sql.SQL(dead)),
                 (DEAD_AFTER,),

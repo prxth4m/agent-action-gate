@@ -12,7 +12,7 @@ from bisect import bisect_right
 from collections.abc import Iterator, Sequence
 from decimal import Decimal
 from functools import cached_property, lru_cache
-from itertools import accumulate, islice
+from itertools import accumulate, chain, islice
 from typing import Any
 
 from gate.contracts import Origin, RequestOrigin, ToolOutputOrigin, UnknownOrigin
@@ -47,6 +47,17 @@ _IDENTIFIER = re.compile(
       | (?<![\w-])(?=[\w-]{0,63}\d)[\w-]{6,64}(?![\w-])       # anything longer with a digit
     """,
     re.VERBOSE,
+)
+# Addresses without "https://". They are looked for as well, not instead: "invoice-2024.pdf" is one
+# of these, but the output may only say "invoice-2024".
+_HOST = re.compile(
+    r"""(?<![\w.@/+-])(?:[\w-]{1,63}\.){1,8}[a-z]{2,63}(?![\w-])(?:/[^\s<>"')\]]*)?"""
+)
+_SENTENCE_MARKS = ".,;:!?"
+# Characters that nobody sees. In an output they could keep a value from being found.
+_INVISIBLE = re.compile(
+    "[\u00ad\u034f\u061c\u180b-\u180f\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufe00-\ufe0f\ufeff"
+    "\U000e0000-\U000e0fff]"
 )
 _COMPACT_CHARS = 8
 _ACCOUNT = re.compile(r"[a-z]{2}\d{2}[a-z0-9]{8,30}|\d{8,34}")
@@ -166,7 +177,19 @@ def _is_word(char: str) -> bool:
 
 
 def _folded(text: str) -> str:
-    return _SPACE.sub(" ", unicodedata.normalize("NFKC", text).casefold()).strip()
+    return _SPACE.sub(" ", _seen(text)).strip()
+
+
+def _seen(text: str) -> str:
+    """A text without what no reader notices: other forms of a letter, and invisible characters."""
+    return unicodedata.normalize("NFKC", _INVISIBLE.sub("", text)).casefold()
+
+
+def _identifiers(folded: str) -> Iterator[str]:
+    """The addresses and numbers in a longer text, each once."""
+    found = chain(_IDENTIFIER.finditer(folded), _HOST.finditer(folded))
+    # "Open https://example.com/login." The full stop belongs to the sentence.
+    yield from dict.fromkeys(match.group().rstrip(_SENTENCE_MARKS) for match in found)
 
 
 @lru_cache(maxsize=500)  # at most about 64 MB
@@ -181,7 +204,7 @@ def _prepared(output: str) -> tuple[str, str, bool]:
         if len(folded) >= MAX_FOLDED:
             whole = False
             break
-        folded += unicodedata.normalize("NFKC", output[start : start + _PIECE]).casefold()
+        folded += _seen(output[start : start + _PIECE])
     whole = whole and len(folded) <= MAX_FOLDED
     folded = _SPACE.sub(" ", folded[:MAX_FOLDED].replace(_END, " ")).strip()
     return folded, _SEPARATORS.sub("", folded), whole
@@ -266,13 +289,17 @@ class _Joined:
 def leaves(value: Any, path: str = "") -> Iterator[tuple[str, Any]]:
     """Every value that is not an object or a list, with its JSON Pointer."""
     for where, _, item in _leaves(value, path, ()):
-        yield where, item
+        if not isinstance(item, dict | list):
+            yield where, item
 
 
 def _leaves(
     value: Any, path: str, names: tuple[str, ...]
 ) -> Iterator[tuple[str, tuple[str, ...], Any]]:
-    if isinstance(value, dict):
+    """The same with the names above a value that are data. An empty object can have one, too."""
+    if names and value in ({}, []):
+        yield path, names, value
+    elif isinstance(value, dict):
         for name, item in value.items():
             data = () if _is_plain_name(name) else (name,)
             yield from _leaves(item, child(path, name), (*names, *data))
@@ -297,7 +324,9 @@ def find_origins(
     """
     search = _Search(_Request(request), _Outputs(history))
     return tuple(
-        _worst(path, [search.origin(path, item) for item in (*names, value)])
+        _worst(
+            path, [search.origin(path, item) for item in (*names, value) if item not in ({}, [])]
+        )
         if index < MAX_VALUES
         else UnknownOrigin(path=path)
         for index, (path, names, value) in enumerate(_leaves(arguments, "", ()))
@@ -356,7 +385,10 @@ class _Search:
             number = Decimal(value) if isinstance(value, int) else Decimal(repr(value))
             if number in self._request.numbers:
                 return RequestOrigin(path="")
-            return _origin(self._outputs.with_number(number))
+            call = self._outputs.with_number(number)
+            if call is None and isinstance(value, int) and value >= 10 ** (_COMPACT_CHARS - 1):
+                call = self._outputs.with_text(str(value))  # "1234 5678" there, 12345678 here
+            return _origin(call)
         if self._request.contains(value):
             return RequestOrigin(path="")
         folded = _folded(value)
@@ -366,7 +398,7 @@ class _Search:
         if call:
             return _origin(call)
         # A text the agent wrote itself. What matters is an address or number it took from a tool.
-        for identifier in dict.fromkeys(match.group() for match in _IDENTIFIER.finditer(folded)):
+        for identifier in _identifiers(folded):
             if self._identifiers_left == 0:
                 break
             self._identifiers_left -= 1

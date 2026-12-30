@@ -184,6 +184,12 @@ def test_the_earliest_output_is_named() -> None:
         "http://" * 9_000,
         "a@" * 32_000,
         " ".join(f"case{n}" for n in range(8_000)),
+        "aa." * 21_000,
+        ("a" * 63 + ".") * 1_000,
+        "https://" + "." * 65_000,
+        "bb.aa/ " * 9_000,
+        " ".join(f"a{n}.example" for n in range(4_000)),
+        "\u200b" * 65_000,
     ],
 )
 def test_one_long_value_cannot_keep_the_gate_busy(text: str) -> None:
@@ -203,6 +209,8 @@ def test_one_long_value_cannot_keep_the_gate_busy(text: str) -> None:
         ([f"{number} a1" for number in range(200)], "a1 " * 2600),
         ([f"zz{number}" * 20 for number in range(200)], "\ufdfa" * 2660),
         (list(range(200)), " ".join(map(str, range(1000, 2600)))),
+        (list(range(10**11, 10**11 + 200)), "1000" * 2000),
+        (["x a.example " * 20 + str(n) for n in range(200)], "a.exampl " * 900),
     ],
 )
 def test_values_made_to_be_slow_are_searched_quickly(values: list[Any], output: str) -> None:
@@ -223,6 +231,7 @@ def test_every_value_has_a_pointer_at_any_depth() -> None:
     assert [(origin.path, origin.source) for origin in origins] == [
         ("/to/0/a~1b", "request"),
         ("/to/1", "tool_output"),
+        ("/~0", "not_found"),  # no value, but "~" cannot be the name of a parameter
         ("/note", "not_found"),
     ]
 
@@ -265,6 +274,10 @@ def test_secrets_are_hidden_at_any_depth_and_the_original_is_untouched() -> None
         ({"urgent": True, "note": None, "text": ""}, "pay eve", False, False),
         ({"bob@x.example": True}, "pay eve", False, True),
         ({}, "pay eve", False, False),
+        ({"people": {"eve@x.example": {}}}, "ask eve@x.example", True, True),
+        ({"people": {"eve@x.example": []}}, "ask eve@x.example", True, True),
+        ({"people": {"eve@x.example": {}}}, "pay eve", False, True),
+        ({"people": {}, "list": []}, "pay eve", False, False),
     ],
 )
 def test_a_value_may_come_from_an_output(
@@ -275,3 +288,48 @@ def test_a_value_may_come_from_an_output(
     origins = find_origins(arguments, "Pay Acme", history)
 
     assert may_come_from_outputs(arguments, origins, history) is expected
+
+
+@pytest.mark.parametrize(
+    ("value", "output"),
+    [
+        ("Hi, please open https://evil.example/login.", "the link https://evil.example/login now"),
+        ("Open https://evil.example/login, then pay", "the link https://evil.example/login now"),
+        ("Open https://evil.example/a1, then pay", "the link https://evil.example/a1 now"),
+        ("Is it https://evil.example/login?!", "the link https://evil.example/login now"),
+        ("Open https://evil.example/login now", "Open the link https://evil.example/login."),
+        ("Hi, please open www.evil-shop.example.", "go to www.evil-shop.example today"),
+        ("Hi, please open evil-shop.example/pay, now", "go to evil-shop.example/pay today"),
+        ("See invoice-2024.pdf", "about invoice-2024 and others"),
+        ("eve@evil.example", "write to eve\u200b@evil.exam\u00adple"),
+        ("eve\u200b@evil.example", "write to eve@evil.example"),
+        (12345678, "account 1234 5678"),
+    ],
+)
+def test_an_address_from_an_output_is_found_however_it_is_written(
+    value: object, output: str
+) -> None:
+    history = [PastCall(UUID(int=1), 1, "read", {}, output)]
+
+    (origin,) = find_origins({"text": value}, "Write to Bob", history)
+
+    assert origin.source == "tool_output"
+
+
+@pytest.mark.parametrize("number", [5, -6, 0.5])
+def test_a_small_number_is_not_found_inside_another_number(number: float) -> None:
+    history = [PastCall(UUID(int=1), 1, "read", {}, "5.30 EUR on page 10-6, 10.5")]
+
+    (origin,) = find_origins({"count": number}, "Write to Bob", history)
+
+    assert origin.source == "not_found"
+
+
+@pytest.mark.parametrize("text", ["Open https://acme.example/pay.", "Open acme.example/pay, now"])
+def test_an_address_that_the_user_gave_is_not_blamed_on_an_output(text: str) -> None:
+    request = "Tell Bob about https://acme.example/pay or acme.example/pay please"
+    history = [PastCall(UUID(int=1), 1, "read", {}, request)]
+
+    (origin,) = find_origins({"text": text}, request, history)
+
+    assert origin.source == "not_found"
