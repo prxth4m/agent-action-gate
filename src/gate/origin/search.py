@@ -49,9 +49,10 @@ _IDENTIFIER = re.compile(
     re.VERBOSE,
 )
 # Addresses without "https://". They are looked for as well, not instead: "invoice-2024.pdf" is one
-# of these, but the output may only say "invoice-2024".
+# of these, but the output may only say "invoice-2024". The first part of "bob.smith@x.example" is
+# none.
 _HOST = re.compile(
-    r"""(?<![\w.@/+-])(?:[\w-]{1,63}\.){1,8}[a-z]{2,63}(?![\w-])(?:/[^\s<>"')\]]*)?"""
+    r"""(?<![\w.@/+-])(?:[\w-]{1,63}\.){1,8}[a-z]{2,63}(?![\w-]|[\w.+-]{0,64}@)(?:/[^\s<>"')\]]*)?"""
 )
 _SENTENCE_MARKS = ".,;:!?"
 # Characters that nobody sees. In an output they could keep a value from being found.
@@ -189,7 +190,8 @@ def _identifiers(folded: str) -> Iterator[str]:
     """The addresses and numbers in a longer text, each once."""
     found = chain(_IDENTIFIER.finditer(folded), _HOST.finditer(folded))
     # "Open https://example.com/login." The full stop belongs to the sentence.
-    yield from dict.fromkeys(match.group().rstrip(_SENTENCE_MARKS) for match in found)
+    each = dict.fromkeys(match.group().rstrip(_SENTENCE_MARKS) for match in found)
+    yield from (text for text in each if not text.endswith("://"))  # "https://..." says nothing
 
 
 @lru_cache(maxsize=500)  # at most about 64 MB

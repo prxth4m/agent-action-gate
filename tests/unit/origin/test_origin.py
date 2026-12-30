@@ -325,9 +325,22 @@ def test_a_small_number_is_not_found_inside_another_number(number: float) -> Non
     assert origin.source == "not_found"
 
 
-@pytest.mark.parametrize("text", ["Open https://acme.example/pay.", "Open acme.example/pay, now"])
+@pytest.mark.parametrize(
+    "text",
+    [
+        "Open https://acme.example/pay.",
+        "Open acme.example/pay, now",
+        "I wrote to bob.smith@acme.example.",
+        "I wrote to bob.lee.smith@acme.example.",
+        "I wrote to bob.lee+pay@acme.example.",
+        "Links look like https://... here",
+    ],
+)
 def test_an_address_that_the_user_gave_is_not_blamed_on_an_output(text: str) -> None:
-    request = "Tell Bob about https://acme.example/pay or acme.example/pay please"
+    request = (
+        "Tell bob.smith@acme.example, bob.lee.smith@acme.example and bob.lee+pay@acme.example"
+        " about https://acme.example/pay or acme.example/pay please"
+    )
     history = [PastCall(UUID(int=1), 1, "read", {}, request)]
 
     (origin,) = find_origins({"text": text}, request, history)
