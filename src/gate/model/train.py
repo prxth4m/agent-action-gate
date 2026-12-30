@@ -95,12 +95,13 @@ def train(
         # What the network really sees. Changed rows or a changed form of the input change this.
         "data": hashlib.sha256(json.dumps([asdict(row) for row in data]).encode()).hexdigest(),
     }
-    network = Network(base, settings.dropout).to(device)
+    network: Network = Network(base, settings.dropout).to(device)
     if (run / WEIGHTS).is_file():
         saved = torch.load(run / WEIGHTS, map_location=device, weights_only=True)
         _check(saved, identity, run)
         network.load_state_dict(saved["network"])
-        return network.eval()
+        network.eval()
+        return network
 
     steps = -(-len(data) // settings.batch_size) * settings.epochs
     optimizer = torch.optim.AdamW(
@@ -156,7 +157,8 @@ def train(
         log = {"history": history, "rows": len(data), "gpu_gigabytes": round(peak / 2**30, 2)}
         (run / "training.json").write_text(json.dumps(log, indent=2) + "\n")
         (run / CHECKPOINT).unlink()
-    return network.eval()
+    network.eval()
+    return network
 
 
 def _epoch(
@@ -201,7 +203,6 @@ def pieces(batch: Sequence[Row], step_tokens: int) -> list[Sequence[Row]]:
     return [batch[start : start + size] for start in range(0, len(batch), size)]
 
 
-@torch.inference_mode()
 def predict(
     network: Network, inputs: Sequence[list[int]], padding: int, device: str, batch_size: int = 32
 ) -> list[float]:
@@ -212,7 +213,8 @@ def predict(
     for start in range(0, len(order), batch_size):
         chosen = order[start : start + batch_size]
         ids, mask = pad([inputs[i] for i in chosen], padding, device)
-        values = torch.sigmoid(network(ids, mask)[:, 0]).tolist()
+        with torch.inference_mode():
+            values = torch.sigmoid(network(ids, mask)[:, 0]).tolist()
         for i, value in zip(chosen, values, strict=True):
             scores[i] = value
     return scores

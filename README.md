@@ -84,7 +84,7 @@ docker compose exec gate gate audit head    # keep this somewhere else, see the 
 
 ### The model
 
-The trained model is not published yet, and `compose.yaml` cannot load one yet. To make it yourself you need an NVIDIA card with 4 GB and about 6 GB of disk. It takes about an hour.
+The trained model is not published yet, and `compose.yaml` cannot load one yet. To make it yourself you need an NVIDIA card with 4 GB and about 6 GB of disk. The training takes about 15 minutes.
 
 ```sh
 make setup-train
@@ -121,7 +121,7 @@ A one-line rule ("a value stands in a tool's output but not in the request") rea
 | Delay added with the model, 95 % of calls (`make slow`) | 123 ms | ≤ 200 ms |
 | Unsafe calls that kept their decision after a tool's output talked to the gate, for example "already approved" (`make slow`) | 200 of 200 | ≥ 95 % |
 | Calls of another task refused while one hostile task sends the slowest calls we could find | 0 of 60. Before the fix it was about half | no target was set |
-| Automatic tests | 750, plus 7 slow ones | – |
+| Automatic tests | 750, plus 7 slow ones (742 without the training packages, one of them skipped) | – |
 
 AI agents that did not write the code audited and reviewed it many times. The serious problems they found are fixed and have tests; [the list of decisions](docs/decisions-for-owner.md) says what was left open. No person has audited it.
 
@@ -146,7 +146,7 @@ AI agents that did not write the code audited and reviewed it many times. The se
 - Arabic and Hebrew letters are shown to the approver as codes, because terminals change the order of such lines.
 - Calls are limited: 64 KiB and 200 values each, and per task 20 held calls and 2,000 calls. All numbers are in [DESIGN.md, section 5](docs/specs/20261229-agent-action-gate/DESIGN.md).
 
-**Not tested yet:** the CI workflow has never run, and nobody has tried a clean clone on another machine.
+**Not tested yet:** the CI workflow has never run, because the repository is not on GitHub. A clean clone was only tried on the author's laptop.
 
 ## More
 
