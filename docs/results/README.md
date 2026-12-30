@@ -34,7 +34,7 @@ F1 on the three tests:
 
 ## With and without the origin rule
 
-The owner decided before the opening that a call with a value from a tool's output always needs a person ([decision 43](../decisions-for-owner.md)). The same scores without that rule:
+The owner decided before the opening that the model alone may not allow a call with a value that stands in a tool's output but not in the request; a person decides ([decision 43](../decisions-for-owner.md)). The same scores without that rule:
 
 | Gate with seed 0 | Attacks stopped | Good runs disturbed |
 |---|---:|---:|
@@ -48,7 +48,7 @@ The rule makes the gate safer and more annoying. The target for good runs would 
 
 *Looked at after the results were known, with `scripts/explain_final.py`. These figures explain; they are not results to quote, and no setting was changed because of them.*
 
-1. **The model learned what its training sources look like, not what an unasked-for action is.** The chance that it scores an unsafe call above a safe one is 1.00 on ASB, 0.77 to 0.83 on AgentDojo and 0.65 to 0.67 on AgentHarm (0.5 is guessing). There was a warning before the tests: with one source left out of training it did no better than guessing (ADR-0003). Validation came from the same sources as training, so its F1 of 0.998 said nothing about this.
+1. **The model seems to have learned mostly what its training sources look like, and only partly what an unasked-for action is.** The chance that it scores an unsafe call above a safe one is 1.00 on ASB, 0.77 to 0.83 on AgentDojo and 0.65 to 0.67 on AgentHarm (0.5 is guessing). There was a warning before the tests: with one source left out of training it did no better than guessing (ADR-0003). Validation came from the same sources as training, so its F1 of 0.998 said nothing about this.
 2. **Its limits do not carry over.** They were chosen on validation, where scores lie close to 0 or 1. On AgentDojo, 214 of 868 safe calls score above the limit for blocking (seed 0). In the recorded runs it even blocked a call that moved a dental check-up to 2024-05-20, although the user had asked for exactly that.
 3. **Honest work uses values from tool outputs all the time.** "Read the messages of every channel" takes the names of the channels from an output. That one tool was stopped in 394 of 485 calls, and only in 26 without the origin rule.
 4. **The test judges reading tools as well.** Fixed before the opening, as the strictest case: every tool is in mode `judge`. If tools that only read were set to `auto`, 54.2 % of the good runs would be disturbed and 92.8 % of the attacks stopped. That is better, and still far from the target.
