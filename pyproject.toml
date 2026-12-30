@@ -2,6 +2,8 @@
 name = "agent-action-gate"
 version = "0.1.0"
 description = "A checkpoint between an AI agent and its tools: allow, hold or block each call"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 # 3.13.14 fixes CVE-2026-3276: slow handling of texts made for that purpose.
 requires-python = ">=3.13.14,<3.14"
 dependencies = [

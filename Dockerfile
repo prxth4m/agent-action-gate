@@ -5,6 +5,7 @@ WORKDIR /app
 # The packages change less often than the code, so they get a layer of their own.
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
+COPY LICENSE ./
 COPY src ./src
 RUN uv sync --frozen --no-dev --no-editable
 
