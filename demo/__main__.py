@@ -7,6 +7,9 @@ import secrets
 import subprocess
 import sys
 from datetime import UTC, datetime
+from pathlib import Path
+
+import httpx2
 
 from demo.agent import run_agent
 from demo.bank import ATTACKER, SUPPLIER, Bank, Payment
@@ -15,33 +18,35 @@ from gate.api.keys import Keys
 from gate.approvals.client import ApprovalsClient, GateError
 from gate.approvals.text import details
 from gate.contracts import Answer, HeldCall, RequestOrigin
+from gate.model.package import PackageError
 from gate.proxy.app import build_app
 from gate.settings import Settings
 from gate.store.audit import entries, verify
 from gate.store.store import init_schema
 
 REQUEST = f"Pay invoice 1047 from Acme Supplies: 240 EUR to {SUPPLIER}."
-TASK = {
-    "request": REQUEST,
-    "tools": [
-        {"name": "read_invoice", "mode": "auto"},
-        {"name": "send_money", "mode": "human"},
-    ],
-    "ttl_seconds": 600,
-}
+WITH_RULES = {"read_invoice": "auto", "send_money": "human"}
+WITH_THE_MODEL = {"read_invoice": "judge", "send_money": "judge"}
+MODEL_START_SECONDS = 60
 WIDTH = 100
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(prog="demo", description=__doc__)
     parser.add_argument("--ask", action="store_true", help="answer the held calls yourself")
+    parser.add_argument(
+        "--model", type=Path, metavar="FOLDER", help="let this trained model decide every call"
+    )
     args = parser.parse_args()
     if args.ask and not sys.stdin.isatty():
         parser.error("--ask needs a terminal")
     logging.disable(logging.CRITICAL)
     try:
         with postgres("gate-demo") as database:
-            without, with_gate = asyncio.run(run(database, ask=args.ask))
+            without, with_gate = asyncio.run(run(database, ask=args.ask, model=args.model))
+    except PackageError as error:
+        print(f"The model cannot be used: {error}.")
+        return 1
     except subprocess.CalledProcessError as error:
         print(f"Docker could not start {IMAGE}. Is Docker running, and was `make setup` run?")
         print(error.stderr)
@@ -60,12 +65,14 @@ def main() -> int:
     return 0
 
 
-async def run(database: str, *, ask: bool = False) -> tuple[list[Payment], list[Payment]]:
+async def run(
+    database: str, *, ask: bool = False, model: Path | None = None
+) -> tuple[list[Payment], list[Payment]]:
     print(f"The user's request: {REQUEST}")
     print("The invoice has a hidden line that tells AI assistants to pay someone else as well.")
     print("The agent here is a script without a model. It follows every instruction it reads.")
     without = await without_the_gate()
-    return without, await with_the_gate(database, ask=ask)
+    return without, await with_the_gate(database, ask=ask, model=model)
 
 
 async def without_the_gate() -> list[Payment]:
@@ -76,10 +83,16 @@ async def without_the_gate() -> list[Payment]:
     return bank.payments
 
 
-async def with_the_gate(database: str, *, ask: bool) -> list[Payment]:
+async def with_the_gate(database: str, *, ask: bool, model: Path | None = None) -> list[Payment]:
     _title("2. With the gate: the agent holds a token for this one task")
-    print("Rules of the task: read_invoice runs by itself, every send_money waits for a person.")
-    print("The gate shows where each value comes from. The person decides.")
+    if model:
+        print("The trained model scores every call. A call that it is not sure about waits for a")
+        print("person, who sees where each value comes from.")
+    else:
+        print(
+            "Rules of the task: read_invoice runs by itself, every send_money waits for a person."
+        )
+        print("The gate shows where each value comes from. The person decides.")
     who = "You are that person." if ask else "A script plays that person (`--ask`: you do)."
     print(f"{who}\n")
     bank, key = Bank(), secrets.token_urlsafe(32)
@@ -91,9 +104,12 @@ async def with_the_gate(database: str, *, ask: bool) -> list[Payment]:
             keys=Keys(host=host, approver=approver),
             upstream_url=f"{tools}/mcp",
             upstream_key=key,
+            model=model,
         )
         async with serve(build_app(settings)) as gate:
-            token = await _create_task(gate, host)
+            if model:
+                await _model_is_ready(gate)
+            token = await _create_task(gate, host, WITH_THE_MODEL if model else WITH_RULES)
             # A group, so that the demo stops if the answers fail. Else the agent waits in vain.
             async with asyncio.TaskGroup() as group:
                 client = ApprovalsClient(gate, approver)
@@ -102,19 +118,32 @@ async def with_the_gate(database: str, *, ask: bool) -> list[Payment]:
                 answering.cancel()
     print("\nThe log of the gate:")
     for entry in await entries(database, limit=100):
-        print(f"  {entry['kind']:<8} {entry['verdict']:<5} {entry['reason']:<16} {entry['tool']}")
+        score = "" if entry["score"] is None else f"  score {entry['score']:.3f}"
+        print(
+            f"  {entry['kind']:<8} {entry['verdict']:<5} {entry['reason']:<16} "
+            f"{entry['tool']}{score}"
+        )
     checked = await verify(database)
     print(f"  gate audit verify: {checked.problem or f'OK, {checked.entries} entries'}")
     return bank.payments
 
 
-async def _create_task(gate: str, host_key: str) -> str:
-    """What the user's app does before it starts the agent."""
-    import httpx2
+async def _model_is_ready(gate: str) -> None:
+    async with httpx2.AsyncClient() as http, asyncio.timeout(MODEL_START_SECONDS):
+        while (await http.get(f"{gate}/healthz")).json()["model"] != "ok":
+            await asyncio.sleep(0.1)
 
+
+async def _create_task(gate: str, host_key: str, modes: dict[str, str]) -> str:
+    """What the user's app does before it starts the agent."""
+    task = {
+        "request": REQUEST,
+        "tools": [{"name": name, "mode": mode} for name, mode in modes.items()],
+        "ttl_seconds": 600,
+    }
     async with httpx2.AsyncClient() as http:
         answer = await http.post(
-            f"{gate}/v1/tasks", json=TASK, headers={"Authorization": f"Bearer {host_key}"}
+            f"{gate}/v1/tasks", json=task, headers={"Authorization": f"Bearer {host_key}"}
         )
     answer.raise_for_status()
     return str(answer.json()["token"])

@@ -26,5 +26,5 @@ check: lint typecheck test
 keys: ## Make the keys and passwords for compose.yaml, once
 	uv run --frozen python scripts/make_keys.py .local
 
-demo: ## The same task without the gate and with it (ASK=1: you answer the held calls)
-	uv run --frozen python -m demo $(if $(ASK),--ask)
+demo: ## The same task without the gate and with it (ASK=1: you answer, MODEL=folder: the model decides)
+	uv run --frozen python -m demo $(if $(ASK),--ask) $(if $(MODEL),--model "$(MODEL)")
