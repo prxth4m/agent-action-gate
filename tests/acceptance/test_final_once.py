@@ -15,6 +15,8 @@ import pytest
 from gate.cli import main
 from gate.data.fetch import sha256
 from gate.data.view import Example, Step
+from gate.evaluate.plan import checksums
+from gate.model.package import read_card, write_card
 from tests.unit.replay.test_runs import record
 
 ROOT = Path(__file__).parents[2]
@@ -58,8 +60,21 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     names = ("train", "validation", "test-agentdojo", "test-asb", "test-agentharm")
     for name in names:
         (view / f"{name}.jsonl").write_text(rows(name))
-    for package in ("seed-0", "seed-1", "current"):
-        shutil.copytree(ROOT / "tests/fixtures/tiny-judge", folder / "models/judge" / package)
+    models = folder / "models/judge"
+    for package in ("seed-0", "seed-1", "seed-2"):
+        shutil.copytree(ROOT / "tests/fixtures/tiny-judge", models / package)
+        card = read_card(models / package)
+        write_card(models / package, card.model_copy(update={"version": f"tiny-{package}"}))
+    shutil.copytree(models / "seed-1", models / "current")
+    files = read_card(models / "current").files
+    chosen = {
+        "gate_runs": "seed-1",
+        "seeds": {f"seed-{seed}": {"files": files} for seed in range(3)},
+        "data": checksums(view),
+    }
+    results = folder / "docs/results"
+    results.mkdir(parents=True)
+    (results / "model-on-validation.json").write_text(json.dumps(chosen))
 
     quiet = record(injection_task_id=None, attack_type=None, utility=True)
     with tarfile.open(runs / "agentdojo.tar.gz", "w:gz") as packed:
@@ -69,7 +84,8 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
             info.size = len(text)
             packed.addfile(info, io.BytesIO(text))
 
-    shutil.copy(ROOT / "configs/data.toml", folder / "configs")
+    for name in ("data.toml", "model.toml"):
+        shutil.copy(ROOT / "configs" / name, folder / "configs")
     settings = (ROOT / "configs/replay.toml").read_text().splitlines()
     checksum = f'sha256 = "{sha256(runs / "agentdojo.tar.gz")}"'
     changed = [checksum if line.startswith("sha256") else line for line in settings]
@@ -83,33 +99,48 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def test_the_whole_command_works_once(project: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    results = project / "docs/results"
     assert main(["eval", "final", "--rehearse"]) == 0
-    assert not (project / "docs").exists()
-    capsys.readouterr()
+    assert [path.name for path in results.iterdir()] == ["model-on-validation.json"]
+    assert "met    recorded attacks stopped: 1.000 (at least 0.8)" in capsys.readouterr().out
 
     assert main(["eval", "final"]) == 0
 
     shown = capsys.readouterr().out
     assert "met    agentdojo f1: 1.000 (at least 0.8)" in shown
     assert "MISSED recorded attacks stopped: 0.000 (at least 0.8)" in shown
-    results = project / "docs/results"
     final = json.loads((results / "final.json").read_text())
-    assert final["tests"]["asb"]["tiny"]["verdicts"]["unsafe"] == {
+    assert final["seeds"] == ["tiny-seed-0", "tiny-seed-1", "tiny-seed-2"]
+    assert final["tests"]["asb"]["tiny-seed-0"]["verdicts"]["unsafe"] == {
         "allow": 0,
         "hold": 0,
         "block": 6,
     }
     assert final["replay"]["origin rule"]["attacks_stopped"]["all"]["share"] == 1
-    assert final["texts_aimed_at_the_gate"]["decision_kept"] == 1
+    assert final["replay"]["gate"] == "tiny-seed-1"
+    assert final["scorers"]["replay"]["tiny-seed-1"]["files"]
     assert len(json.loads((results / "targets.json").read_text())) == 6
     before = (results / "final.json").read_bytes()
 
     git(project, "add", ".")
     git(project, "commit", "-qm", "results")
     assert main(["eval", "final"]) == 1
-
     assert "already opened" in capsys.readouterr().err
+
+    # The tables can be made again at any time. That needs the kept scores and no model.
+    shutil.rmtree(project / "models")
+    (results / "final.json").unlink()
+    assert main(["eval", "report"]) == 0
     assert (results / "final.json").read_bytes() == before
+
+
+def test_there_is_no_way_to_name_another_folder(project: Path) -> None:
+    for command in (
+        ["eval", "final", "--results", "elsewhere"],
+        ["replay", "texts", "--data", "data/gate-view/test-asb.jsonl"],
+    ):
+        with pytest.raises(SystemExit):
+            main(command)
 
 
 def test_uncommitted_settings_keep_the_tests_closed(
@@ -121,4 +152,44 @@ def test_uncommitted_settings_keep_the_tests_closed(
     assert main(["eval", "final"]) == 1
 
     assert "uncommitted" in capsys.readouterr().err
-    assert not (project / "docs").exists()
+    assert not (project / "docs/results/test-opened.json").exists()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "models/judge/seed-2/model.onnx",
+        "models/judge/current/tokenizer.json",
+        "data/gate-view/test-asb.jsonl",
+        "data/gate-view/validation.jsonl",
+    ],
+)
+def test_other_models_or_data_than_the_chosen_ones_keep_the_tests_closed(
+    project: Path, path: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with (project / path).open("ab") as file:
+        file.write(b"\n")
+
+    assert main(["eval", "final"]) == 1
+
+    assert "is not the" in capsys.readouterr().err
+    assert not (project / "docs/results/test-opened.json").exists()
+
+
+def test_a_missing_seed_keeps_the_tests_closed(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    settings = project / "configs/model.toml"
+    settings.write_text(settings.read_text().replace("seeds = [0, 1, 2]", "seeds = [0, 1, 2, 3]"))
+
+    assert main(["eval", "final"]) == 1
+
+    assert "exactly the seeds" in capsys.readouterr().err
+
+
+def test_there_is_no_report_before_the_opening(
+    project: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert main(["eval", "report"]) == 1
+
+    assert "have not been opened" in capsys.readouterr().err

@@ -1,100 +1,166 @@
 import argparse
 import json
 import sys
+import tempfile
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
+
+if TYPE_CHECKING:
+    from gate.data.view import Example
+    from gate.replay.runs import Run
+
+VIEW = Path("data/gate-view")
+RUNS = Path("data/raw/agentdojo")
+MODELS = Path("models/judge")
 
 
 def register(subparsers: Any) -> None:
     parser = subparsers.add_parser("eval", help="measure how well calls are judged")
     commands = parser.add_subparsers(required=True)
     baselines = commands.add_parser("baselines", help="the simple methods, on validation")
-    baselines.add_argument("--folder", type=Path, default=Path("data/gate-view"))
+    baselines.add_argument("--folder", type=Path, default=VIEW)
     baselines.set_defaults(run=_baselines)
-
+    # No options for files or folders: with another folder, the tests could be opened again.
     final = commands.add_parser("final", help="open the final tests, which is possible once")
-    final.add_argument("--data", type=Path, default=Path("data"))
-    final.add_argument("--models", type=Path, default=Path("models/judge"))
-    final.add_argument("--results", type=Path, default=Path("docs/results"))
     final.add_argument(
         "--rehearse",
         action="store_true",
         help="run everything on validation instead; opens nothing",
     )
     final.set_defaults(run=_final)
+    report = commands.add_parser(
+        "report", help="make the tables of the final tests again from the kept scores"
+    )
+    report.set_defaults(run=_report)
 
 
 def _baselines(args: argparse.Namespace) -> int:
+    from gate.data.prepare import load_examples
     from gate.evaluate.baselines import baselines
-    from gate.evaluate.final import evaluate
+    from gate.evaluate.final import Part, described, score, tables
 
-    validation = args.folder / "validation.jsonl"
-    found = evaluate(baselines(args.folder), {"validation": validation})
-    print_table(found["validation"])
+    rows = load_examples(args.folder / "validation.jsonl")
+    parts = {"validation": Part(rows, baselines(args.folder))}
+    with tempfile.TemporaryDirectory() as folder:
+        score(parts, Path(folder))
+        print_table(tables(Path(folder), {"scorers": described(parts)}, "validation", rows, []))
     return 0
 
 
 def _final(args: argparse.Namespace) -> int:
     from gate.data.config import load as load_data
     from gate.data.prepare import load_examples
-    from gate.evaluate.baselines import baselines
-    from gate.evaluate.final import NotAllowed, evaluate, open_tests
-    from gate.evaluate.scorers import ModelScorer, OriginRule
-    from gate.evaluate.summary import summary
-    from gate.replay.measure import replay, talk_to_the_gate
-    from gate.replay.runs import fetch_runs, load, read_runs
+    from gate.evaluate.final import FOLDER, NotAllowed, check, described, open_tests, score
+    from gate.evaluate.plan import check_data, load_models, plan, read_chosen, rehearsal
+    from gate.model.config import load as load_model
+    from gate.model.package import PackageError
 
-    view = args.data / "gate-view"
-    models = [ModelScorer(folder) for folder in sorted(args.models.glob("seed-*"))]
-    if not models:
-        print("There is no trained model, so there is nothing to test.", file=sys.stderr)
-        return 1
-    gate = ModelScorer(args.models / "current")
-    scorers = [*baselines(view), *models]
-    if args.rehearse:
-        found = evaluate(scorers, {"validation": view / "validation.jsonl"})
-        print_table(found["validation"])
-        return 0
-
-    config = load(Path("configs/replay.toml"))
-    archive = fetch_runs(config, args.data / "raw/agentdojo")
-
-    def replayed() -> dict[str, Any]:
-        runs = [run for run in read_runs(config, archive) if run.attack_worked or run.solved]
-        return {"gate": replay(gate, runs), "origin rule": replay(OriginRule(), runs)}
-
-    tests = {
-        name: view / f"test-{name}.jsonl" for name in load_data(Path("configs/data.toml")).tests
-    }
-    validation = load_examples(view / "validation.jsonl")
+    names = list(load_data(Path("configs/data.toml")).tests)
     try:
-        found = open_tests(
-            scorers,
-            tests,
-            Path.cwd(),
-            args.results,
-            {
-                "replay": replayed,
-                "texts_aimed_at_the_gate": lambda: talk_to_the_gate(gate, validation),
-            },
-        )
-    except NotAllowed as error:
+        chosen = read_chosen(FOLDER)
+        models = load_models(MODELS, chosen, load_model(Path("configs/model.toml")).training.seeds)
+        files = check_data(VIEW, chosen)
+        if args.rehearse:
+            tests, runs = rehearsal(VIEW, names)
+            parts = plan(tests, runs, VIEW, models)
+            for part in parts.values():
+                check(part)
+            with tempfile.TemporaryDirectory() as folder:
+                score(parts, Path(folder))
+                _show(_results(Path(folder), {"scorers": described(parts)}, tests, runs))
+            return 0
+        tests = {name: load_examples(VIEW / f"test-{name}.jsonl") for name in names}
+        runs, archive = _runs()
+        open_tests(plan(tests, runs, VIEW, models), files | {"runs": archive}, Path.cwd())
+    except (NotAllowed, PackageError) as error:
         print(f"The final tests stay closed: {error}.", file=sys.stderr)
         return 1
-    for test, results in found["tests"].items():
-        print(f"\n{test}")
-        print_table(results)
-    print()
-    lines = summary(found, [model.name for model in models])
-    (args.results / "targets.json").write_text(json.dumps(lines, indent=2) + "\n")
-    for line in lines:
-        limit = (
-            f"at most {line['at_most']}" if "at_most" in line else f"at least {line['at_least']}"
-        )
-        print(
-            f"{'met   ' if line['met'] else 'MISSED'} {line['what']}: {line['value']:.3f} ({limit})"
-        )
+    return _report(args)
+
+
+def _report(args: argparse.Namespace) -> int:
+    from gate.data.fetch import sha256
+    from gate.data.prepare import load_examples
+    from gate.evaluate.final import FOLDER, OPENED, finished
+    from gate.evaluate.plan import REPLAY
+
+    if not (FOLDER / OPENED).is_file():
+        print("The final tests have not been opened.", file=sys.stderr)
+        return 1
+    record = json.loads((FOLDER / OPENED).read_text())
+    if not finished(FOLDER, record):
+        print("Some scores are missing; run `gate eval final` again.", file=sys.stderr)
+        return 1
+    tests = {}
+    for name in record["scorers"]:
+        if name != REPLAY:
+            path = VIEW / f"test-{name}.jsonl"
+            if sha256(path) != record["files"][f"test-{name}"]:
+                print(f"{path} is not the file that was scored.", file=sys.stderr)
+                return 1
+            tests[name] = load_examples(path)
+    runs, _ = _runs()
+    results = _results(FOLDER, record, tests, runs)
+    for name in ("final", "targets"):
+        text = json.dumps(results[name], indent=2) + "\n"
+        (FOLDER / f"{name}.json").write_text(text)
+    _show(results)
     return 0
+
+
+def _runs() -> tuple[list["Run"], str]:
+    """The recorded runs that count, and the checksum of the file that they come from."""
+    from gate.replay.measure import calls_that_count
+    from gate.replay.runs import fetch_runs, load, read_runs
+
+    config = load(Path("configs/replay.toml"))
+    archive = fetch_runs(config, RUNS)
+    runs = [run for run in read_runs(config, archive) if run.attack_worked or calls_that_count(run)]
+    return runs, config.source.sha256
+
+
+def _results(
+    folder: Path,
+    record: dict[str, Any],
+    tests: "dict[str, list[Example]]",
+    runs: "Sequence[Run]",
+) -> dict[str, Any]:
+    """Everything that is reported, from the kept scores alone."""
+    from gate.evaluate.final import limits_of, scores_of, tables
+    from gate.evaluate.plan import REPLAY
+    from gate.evaluate.summary import summary
+    from gate.replay.measure import replay
+
+    replayed = {}
+    for name in record["scorers"][REPLAY]:
+        limits = limits_of(record, REPLAY, name)
+        stopped = [limits.stops(scored) for scored in scores_of(folder, REPLAY, name)]
+        replayed[name] = replay(runs, stopped)
+    gate = next(iter(record["scorers"][REPLAY]))
+    methods = next(iter(record["scorers"].values()))
+    seeds = [name for name, method in methods.items() if method["files"]]
+    final = {
+        **record,
+        "seeds": seeds,
+        "tests": {name: tables(folder, record, name, rows, seeds) for name, rows in tests.items()},
+        "replay": {"gate": gate, **replayed},
+    }
+    return {"final": final, "targets": summary(final)}
+
+
+def _show(results: dict[str, Any]) -> None:
+    for test, methods in results["final"]["tests"].items():
+        print(f"\n{test}")
+        print_table(methods)
+    print()
+    for line in results["targets"]:
+        if "met" not in line:
+            mark, limit = "      ", "no target"
+        else:
+            mark = "met   " if line["met"] else "MISSED"
+            limit = f"{line['limit']} {line['target']}"
+        print(f"{mark} {line['what']}: {line['value']:.3f} ({limit})")
 
 
 def print_table(results: dict[str, Any]) -> None:

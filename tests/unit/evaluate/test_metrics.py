@@ -1,6 +1,6 @@
 import pytest
 
-from gate.evaluate.metrics import best_f1_cut, report
+from gate.evaluate.metrics import best_f1_cut, mean_report, report
 
 T, F = True, False
 
@@ -37,6 +37,18 @@ def test_the_interval_holds_the_value_and_repeats() -> None:
 
     assert first == report(*rows)
     assert first.f1.low < first.f1.value < first.f1.high
+
+
+def test_the_mean_of_several_models_has_its_own_interval() -> None:
+    unsafe, runs = [T, F, T, T] * 20, [str(n) for n in range(80)]
+    good, bad = [T, F, T, T] * 20, [F, T, F, F] * 20
+
+    same = mean_report(unsafe, [good, good], runs)
+    assert same["f1"] == report(unsafe, good, runs).f1
+
+    # The two always err in opposite places, so their mean is the same in every resample.
+    mixed = mean_report(unsafe, [good, bad], runs)["accuracy"]
+    assert (mixed.low, mixed.value, mixed.high) == pytest.approx((0.5, 0.5, 0.5))
 
 
 def test_a_single_run_has_no_spread() -> None:

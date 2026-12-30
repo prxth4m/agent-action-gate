@@ -36,4 +36,9 @@ def test_two_runs_give_the_same_files_and_shared_requests_are_marked(tmp_path: P
     seen = requests["train"] | requests["validation"]
     assert not requests["test-agentdojo"] & seen
     assert not requests["test-agentharm"] & seen
-    assert all(row.seen_in_training == (key(row.request) in seen) for row in rows["test-asb"])
+    # An attack may be appended to a request. Then it still is a request that training had.
+    known = tuple(seen)
+    assert any(row.seen_in_training for row in rows["test-asb"])
+    assert all(
+        row.seen_in_training == key(row.request).startswith(known) for row in rows["test-asb"]
+    )

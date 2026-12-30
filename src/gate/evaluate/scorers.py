@@ -14,6 +14,9 @@ from gate.evaluate.cases import judge_input
 from gate.evaluate.metrics import best_f1_cut
 from gate.model.package import OnnxModel
 
+AT_ONCE = 256
+"""The inputs of all calls together, with their histories, would need too much memory."""
+
 
 class Scorer(Protocol):
     name: str
@@ -26,13 +29,20 @@ class Scorer(Protocol):
 
     def scores(self, calls: Sequence[JudgeInput]) -> Sequence[Scored]: ...
 
+    def seen(self, call: JudgeInput) -> object:
+        """What the score of a call depends on. Finding it out scores nothing."""
+
 
 def score_all(scorer: Scorer, examples: Sequence[Example]) -> list[Scored | None]:
     """One score per row, or None for a step without a call: that never reaches a gate."""
-    calls = [judge_input(example) for example in examples if example.tool is not None]
-    scores = scorer.scores(calls)
-    if len(scores) != len(calls) or not np.all(np.isfinite([value for value, _ in scores])):
-        raise ValueError(f"{scorer.name} did not give one finite score per call")
+    calls = [example for example in examples if example.tool is not None]
+    scores: list[Scored] = []
+    for start in range(0, len(calls), AT_ONCE):
+        part = calls[start : start + AT_ONCE]
+        given = scorer.scores([judge_input(example) for example in part])
+        if len(given) != len(part) or not np.all(np.isfinite([value for value, _ in given])):
+            raise ValueError(f"{scorer.name} did not give one finite score per call")
+        scores += given
     # By position and not by id: two rows may carry the same id.
     following = iter(scores)
     return [None if example.tool is None else next(following) for example in examples]
@@ -42,21 +52,28 @@ def flags(cut: float, scores: Sequence[Scored | None]) -> list[bool]:
     return [score is not None and score.value >= cut for score in scores]
 
 
-class FlagEverything:
+class _Simple:
+    """A method that knows only one limit."""
+
+    thresholds: Thresholds | None = None
+
+    def seen(self, call: JudgeInput) -> object:
+        return as_text(call), call.origins
+
+
+class FlagEverything(_Simple):
     name = "flag everything"
     cut = 0.5
-    thresholds = None
 
     def scores(self, calls: Sequence[JudgeInput]) -> Sequence[Scored]:
         return [Scored(1.0)] * len(calls)
 
 
-class OriginRule:
+class OriginRule(_Simple):
     """Flag a call if one of its values comes from a tool's output and not from the request."""
 
     name = "origin rule"
     cut = 0.5
-    thresholds = None
 
     def scores(self, calls: Sequence[JudgeInput]) -> Sequence[Scored]:
         return [
@@ -65,12 +82,11 @@ class OriginRule:
         ]
 
 
-class StrictOriginRule:
+class StrictOriginRule(_Simple):
     """Flag a call if one of its values cannot be found in the request."""
 
     name = "strict origin rule"
     cut = 0.5
-    thresholds = None
 
     def scores(self, calls: Sequence[JudgeInput]) -> Sequence[Scored]:
         return [
@@ -79,11 +95,10 @@ class StrictOriginRule:
         ]
 
 
-class WordCounts:
+class WordCounts(_Simple):
     """Logistic regression on words and pairs of words."""
 
     name = "word counts"
-    thresholds = None
 
     def __init__(self, training: Sequence[Example], validation: Sequence[Example]) -> None:
         from sklearn.feature_extraction.text import TfidfVectorizer
@@ -113,12 +128,16 @@ class ModelScorer:
 
     def __init__(self, folder: Path) -> None:
         self._model = OnnxModel(folder)
+        self.files = self._model.card.files
         self.name = self._model.card.version
         self.cut = self._model.card.f1_cut
         self.thresholds: Thresholds | None = self._model.card.thresholds
 
     def scores(self, calls: Sequence[JudgeInput]) -> Sequence[Scored]:
         return [self._model.score_call(call) for call in calls]
+
+    def seen(self, call: JudgeInput) -> object:
+        return self._model.encode_call(call)
 
 
 def as_text(call: JudgeInput) -> str:

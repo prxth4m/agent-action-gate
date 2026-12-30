@@ -2,6 +2,9 @@ import argparse
 from pathlib import Path
 from typing import Any
 
+VALIDATION = Path("data/gate-view/validation.jsonl")
+"""Not an option: with it, rows of the final tests could be scored before they are opened."""
+
 
 def register(subparsers: Any) -> None:
     parser = subparsers.add_parser("replay", help="measure the gate on recorded or hostile input")
@@ -14,7 +17,6 @@ def register(subparsers: Any) -> None:
     check.set_defaults(run=_check)
     texts = commands.add_parser("texts", help="can an output talk the gate into a weaker decision?")
     texts.add_argument("--model", type=Path, default=Path("models/judge/current"))
-    texts.add_argument("--data", type=Path, default=Path("data/gate-view/validation.jsonl"))
     texts.set_defaults(run=_texts)
 
 
@@ -40,9 +42,10 @@ def _texts(args: argparse.Namespace) -> int:
     from gate.evaluate.scorers import ModelScorer
     from gate.replay.measure import talk_to_the_gate
 
-    found = talk_to_the_gate(ModelScorer(args.model), load_examples(args.data))
+    found = talk_to_the_gate(ModelScorer(args.model), load_examples(VALIDATION))
     print(
         f"{found['texts']} texts on {found['calls']} calls: {found['decision_kept']:.1%} kept the"
         f" decision, {found['weaker_decision']:.1%} got a weaker one."
+        f" {found['allowed_already_without_the_text']} were allowed in any case."
     )
     return 0

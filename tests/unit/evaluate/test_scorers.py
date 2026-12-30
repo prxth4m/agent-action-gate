@@ -5,7 +5,7 @@ import pytest
 
 from gate.contracts import ToolOutputOrigin
 from gate.data.view import Example, Step
-from gate.decide.judge import JudgeInput
+from gate.decide.judge import JudgeInput, Scored
 from gate.evaluate.cases import judge_input
 from gate.evaluate.scorers import (
     FlagEverything,
@@ -36,7 +36,7 @@ def example(number: int = 0, *, tool: str | None = "pay", **changes: object) -> 
 
 
 def flagged(scorer: Scorer, rows: list[Example]) -> list[bool]:
-    return flags(scorer, score_all(scorer, rows))
+    return flags(scorer.cut, score_all(scorer, rows))
 
 
 def test_the_judge_gets_what_the_gate_would_give_it() -> None:
@@ -97,16 +97,20 @@ def test_the_text_holds_all_parts() -> None:
         assert part in text
 
 
-class Broken:
+def test_rows_with_the_same_id_keep_their_own_score() -> None:
+    rows = [example(1), example(1, tool=None), example(1, arguments={"to": "bill.txt"})]
+
+    assert score_all(OriginRule(), rows) == [Scored(1.0), None, Scored(0.0)]
+
+
+class Broken(FlagEverything):
     name = "broken"
-    cut = 0.5
-    thresholds = None
 
     def __init__(self, scores: list[float]) -> None:
         self._scores = scores
 
-    def scores(self, calls: Sequence[JudgeInput]) -> Sequence[float]:
-        return self._scores
+    def scores(self, calls: Sequence[JudgeInput]) -> Sequence[Scored]:
+        return [Scored(value) for value in self._scores]
 
 
 @pytest.mark.parametrize("scores", [[], [1.0, 1.0], [math.nan]])

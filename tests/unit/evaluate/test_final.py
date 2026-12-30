@@ -6,9 +6,10 @@ from pathlib import Path
 import pytest
 
 from gate.cli import main
+from gate.data.prepare import load_examples
 from gate.data.view import Example
-from gate.decide.judge import JudgeInput
-from gate.evaluate.final import OPENED, RESULTS, NotAllowed, open_tests
+from gate.decide.judge import JudgeInput, Scored
+from gate.evaluate.final import FOLDER, OPENED, NotAllowed, Part, open_tests, tables
 from gate.evaluate.scorers import FlagEverything
 
 
@@ -55,70 +56,147 @@ def write(path: Path, count: int = 4, unsafe_every: int = 2) -> Path:
     return path
 
 
+FILES = {"one": "checksum"}
+
+
+class Counted(FlagEverything):
+    """Counts how often it was asked, and can fail in the middle."""
+
+    def __init__(self, name: str, *, fails: bool = False) -> None:
+        self.name = name
+        self.fails = fails
+        self.asked = 0
+
+    def scores(self, calls: Sequence[JudgeInput]) -> Sequence[Scored]:
+        self.asked += 1
+        if self.fails:
+            raise RuntimeError("out of memory")
+        return super().scores(calls)
+
+
 @pytest.fixture
-def tests(tmp_path: Path) -> dict[str, Path]:
-    return {"one": write(tmp_path / "one.jsonl")}
+def rows(tmp_path: Path) -> list[Example]:
+    return load_examples(write(tmp_path / "one.jsonl"))
 
 
-def test_the_tests_are_opened_once(repository: Path, tests: dict[str, Path]) -> None:
-    results = repository / "docs/results"
+def test_the_tests_are_opened_once(repository: Path, rows: list[Example]) -> None:
+    results = repository / FOLDER
+    parts = {"one": Part(rows, [FlagEverything()])}
 
-    found = open_tests([FlagEverything()], tests, repository, results)
+    open_tests(parts, FILES, repository)
 
     record = json.loads((results / OPENED).read_text())
     assert record["commit"] == git(repository, "rev-parse", "HEAD")
-    assert record["scorers"] == {"flag everything": 0.5}
-    scores = found["tests"]["one"]["flag everything"]
-    assert scores["all"]["accuracy"]["value"] == 0.5
-    assert scores["without_seen_requests"]["rows"] == 3
-    first = (results / RESULTS).read_bytes()
+    assert record["files"] == FILES
+    assert record["scorers"]["one"]["flag everything"]["cut"] == 0.5
+    found = tables(results, record, "one", rows, [])["flag everything"]
+    assert found["all"]["accuracy"]["value"] == 0.5
+    assert found["without_seen_requests"]["rows"] == 3
 
-    # Also after the first results have been committed, so that nothing is uncommitted.
+    # At once, after the results have been committed, and also after they have been deleted again.
+    with pytest.raises(NotAllowed, match="already opened"):
+        open_tests(parts, FILES, repository)
     git(repository, "add", ".")
     git(repository, "commit", "-qm", "results")
     with pytest.raises(NotAllowed, match="already opened"):
-        open_tests([FlagEverything()], tests, repository, results)
-    assert (results / RESULTS).read_bytes() == first
+        open_tests(parts, FILES, repository)
+    git(repository, "rm", "-rq", "docs")
+    git(repository, "commit", "-qm", "as if nothing had happened")
+    with pytest.raises(NotAllowed, match="already opened"):
+        open_tests(parts, FILES, repository)
 
 
-def test_uncommitted_changes_keep_the_tests_closed(
-    repository: Path, tests: dict[str, Path]
-) -> None:
+def test_an_opening_on_another_branch_counts(repository: Path, rows: list[Example]) -> None:
+    parts = {"one": Part(rows, [FlagEverything()])}
+    git(repository, "branch", "clean")
+    open_tests(parts, FILES, repository)
+    git(repository, "add", ".")
+    git(repository, "commit", "-qm", "results")
+    git(repository, "checkout", "-q", "clean")
+
+    with pytest.raises(NotAllowed, match="already opened"):
+        open_tests(parts, FILES, repository)
+
+
+def test_uncommitted_changes_keep_the_tests_closed(repository: Path, rows: list[Example]) -> None:
     (repository / "settings.toml").write_text("a = 2\n")
 
     with pytest.raises(NotAllowed, match="uncommitted"):
-        open_tests([FlagEverything()], tests, repository, repository / "docs/results")
+        open_tests({"one": Part(rows, [FlagEverything()])}, FILES, repository)
 
-    assert not (repository / "docs/results").exists()
-
-
-class Fails:
-    name = "fails"
-    cut = 0.5
-    thresholds = None
-
-    def scores(self, calls: Sequence[JudgeInput]) -> Sequence[float]:
-        raise RuntimeError("out of memory")
+    assert not (repository / FOLDER).exists()
 
 
-def test_a_failed_opening_counts_as_opened(repository: Path, tests: dict[str, Path]) -> None:
-    results = repository / "docs/results"
-    with pytest.raises(RuntimeError):
-        open_tests([Fails()], tests, repository, results)
+def test_results_that_git_ignores_keep_the_tests_closed(
+    repository: Path, rows: list[Example]
+) -> None:
+    (repository / ".gitignore").write_text("docs/\n")
     git(repository, "add", ".")
-    git(repository, "commit", "-qm", "opened")
+    git(repository, "commit", "-qm", "hide the results")
 
+    with pytest.raises(NotAllowed, match="ignore"):
+        open_tests({"one": Part(rows, [FlagEverything()])}, FILES, repository)
+
+
+def test_an_interrupted_opening_goes_on_with_what_is_missing(
+    repository: Path, rows: list[Example]
+) -> None:
+    first, second = Counted("first"), Counted("second", fails=True)
+    parts = {"one": Part(rows, [first, second])}
+    with pytest.raises(RuntimeError):
+        open_tests(parts, FILES, repository)
+    assert (repository / FOLDER / OPENED).is_file()
+
+    second.fails = False
+    open_tests(parts, FILES, repository)
+
+    assert (first.asked, second.asked) == (1, 2)
     with pytest.raises(NotAllowed, match="already opened"):
-        open_tests([FlagEverything()], tests, repository, results)
+        open_tests(parts, FILES, repository)
 
 
-def test_missing_files_do_not_use_up_the_opening(repository: Path, tmp_path: Path) -> None:
-    results = repository / "docs/results"
-    for files in ({}, {"one": tmp_path / "none.jsonl"}):
-        with pytest.raises(NotAllowed, match="missing"):
-            open_tests([FlagEverything()], files, repository, results)
+def test_an_interrupted_opening_does_not_go_on_with_anything_else(
+    repository: Path, rows: list[Example]
+) -> None:
+    broken = {"one": Part(rows, [Counted("first", fails=True)])}
+    with pytest.raises(RuntimeError):
+        open_tests(broken, FILES, repository)
 
-    assert not results.exists()
+    working = Counted("first")
+    working.cut = 0.4
+    for parts, files in (
+        ({"one": Part(rows, [working])}, FILES),
+        ({"one": Part(rows, [Counted("first")])}, {"one": "another checksum"}),
+    ):
+        with pytest.raises(NotAllowed, match="already opened"):
+            open_tests(parts, files, repository)
+    (repository / "settings.toml").write_text("a = 2\n")
+    git(repository, "commit", "-qam", "another setting")
+    with pytest.raises(NotAllowed, match="already opened"):
+        open_tests({"one": Part(rows, [Counted("first")])}, FILES, repository)
+
+
+def test_a_row_that_cannot_be_read_does_not_use_up_the_opening(
+    repository: Path, rows: list[Example]
+) -> None:
+    class Unreadable(FlagEverything):
+        def seen(self, call: JudgeInput) -> object:
+            raise ValueError("half a character")
+
+    with pytest.raises(ValueError, match="half a character"):
+        open_tests({"one": Part(rows, [Unreadable()])}, FILES, repository)
+
+    assert not (repository / FOLDER).exists()
+
+
+def test_nothing_to_score_does_not_use_up_the_opening(
+    repository: Path, rows: list[Example]
+) -> None:
+    for parts in ({}, {"one": Part([], [FlagEverything()])}, {"one": Part(rows, [])}):
+        with pytest.raises(NotAllowed, match="nothing to score"):
+            open_tests(parts, FILES, repository)
+
+    assert not (repository / FOLDER).exists()
 
 
 def test_the_table_of_the_simple_methods(

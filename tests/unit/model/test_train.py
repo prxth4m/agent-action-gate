@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -210,7 +211,7 @@ def test_a_batch_in_pieces_gives_the_same_gradient(config: ModelConfig, base: Pa
     assert 1 < len(pieces(data, 70)) < 8
     assert [row for piece in pieces(data, 70) for row in piece] == data
 
-    def gradient(step_tokens: int) -> dict[str, torch.Tensor]:
+    def gradient(step_tokens: int) -> dict[str, Any]:
         """One step of plain gradient descent moves each weight by its gradient."""
         torch.manual_seed(0)
         network = Network(base, dropout=0.0)

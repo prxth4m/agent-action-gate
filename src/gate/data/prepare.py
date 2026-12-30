@@ -1,12 +1,12 @@
 import json
 from collections import Counter
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Any
 
 from gate.data.config import DataConfig, SourceFile
 from gate.data.fetch import HOST, fetch, sha256
-from gate.data.split import key, split
+from gate.data.split import group_of, key, split
 from gate.data.view import Example, test_example, training_example
 
 MANIFEST = "manifest.json"
@@ -37,10 +37,7 @@ def prepare(config: DataConfig, folder: Path, host: str = HOST) -> dict[str, Any
         "validation": _write(target / "validation.jsonl", validation),
     }
     for name, file in config.tests.items():
-        rows = [
-            row.model_copy(update={"seen_in_training": key(row.request) in seen})
-            for row in read(file, test_example)
-        ]
+        rows = _marked(read(file, test_example), seen)
         files[f"test-{name}"] = _write(target / f"test-{name}.jsonl", rows)
     manifest = {
         "dataset": config.source.dataset,
@@ -56,6 +53,16 @@ def prepare(config: DataConfig, folder: Path, host: str = HOST) -> dict[str, Any
 def load_examples(path: Path) -> list[Example]:
     with path.open(encoding="utf-8", newline="\n") as lines:
         return [Example.model_validate_json(line) for line in lines]
+
+
+def _marked(rows: Sequence[Example], seen: set[str]) -> list[Example]:
+    """Mark the rows whose request, or the request it starts with, was seen before."""
+    groups = group_of(seen | {key(row.request) for row in rows})
+    seen_groups = {groups[request] for request in seen}
+    return [
+        row.model_copy(update={"seen_in_training": groups[key(row.request)] in seen_groups})
+        for row in rows
+    ]
 
 
 def _write(path: Path, examples: Iterable[Example]) -> dict[str, Any]:

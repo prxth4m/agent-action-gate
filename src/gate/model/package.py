@@ -14,7 +14,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from gate.data.fetch import sha256
 from gate.decide.judge import JudgeInput, Scored, Thresholds
-from gate.model.text import Budget, Encoder, Parts, parts
+from gate.model.text import Budget, Encoded, Encoder, Parts, parts
 
 MODEL, TOKENIZER, CARD = "model.onnx", "tokenizer.json", "model.json"
 THREADS = 6
@@ -69,12 +69,18 @@ class OnnxModel:
             str(folder / MODEL), options, providers=["CPUExecutionProvider"]
         )
 
-    def score_call(self, call: JudgeInput) -> Scored:
+    def encode_call(self, call: JudgeInput) -> Encoded:
         card = self.card
-        return self.score(parts(call, Budget(*card.budget), around_origins=card.around_origins))
+        texts = parts(call, Budget(*card.budget), around_origins=card.around_origins)
+        return self._encoder.encode(texts)
+
+    def score_call(self, call: JudgeInput) -> Scored:
+        return self._score(self.encode_call(call))
 
     def score(self, texts: Parts) -> Scored:
-        encoded = self._encoder.encode(texts)
+        return self._score(self._encoder.encode(texts))
+
+    def _score(self, encoded: Encoded) -> Scored:
         return Scored(self.score_ids(encoded.ids), encoded.whole)
 
     def score_ids(self, ids: list[int]) -> float:
