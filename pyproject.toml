@@ -2,7 +2,8 @@
 name = "agent-action-gate"
 version = "0.1.0"
 description = "A checkpoint between an AI agent and its tools: allow, hold or block each call"
-requires-python = ">=3.13,<3.14"
+# 3.13.14 fixes CVE-2026-3276: slow handling of texts made for that purpose.
+requires-python = ">=3.13.14,<3.14"
 dependencies = [
     "fastmcp>=4.2.12,<5",
     "numpy>=2.6,<3",

@@ -30,6 +30,7 @@ MAX_FOLDED = 16_000
 _PIECE = 1000
 
 _SPACE = re.compile(r"\s+")
+_ONE_SPACE = re.compile(r"\s")
 _SEPARATORS = re.compile(r"[\s\-./()]+")
 # Amounts only: digits with leading zeros are parts of an account number or a date.
 _NUMBER = re.compile(
@@ -50,11 +51,11 @@ _IDENTIFIER = re.compile(
 _COMPACT_CHARS = 8
 _ACCOUNT = re.compile(r"[a-z]{2}\d{2}[a-z0-9]{8,30}|\d{8,34}")
 # Between two word characters, these make one address, number or name out of them.
-_JOINERS = frozenset("-+.,@/\\~&=#:'?%!*$")
+_JOINERS = frozenset("-+.,@/\\~&=#:'?%!*$;^`{|}\u2019")
 # As people write them: in one piece, or in groups of four.
 _WRITTEN_ACCOUNT = re.compile(
-    r"(?<!\w)(?:[a-z]{2}\d{2}(?:[a-z0-9]{8,30}|(?:[ -][a-z0-9]{4}){2,7}(?:[ -][a-z0-9]{1,3})?)"
-    r"|\d{4}(?: ?- ?\d{4}| \d{4}){1,8}(?:[ -]\d{1,3})?)(?!\w)"
+    r"(?<!\w)(?:[a-z]{2}\d{2}(?:[a-z0-9]{8,30}|(?:(?:-| {1,3})[a-z0-9]{4}){2,7}(?:(?:-| {1,3})[a-z0-9]{1,3})?)"
+    r"|\d{4}(?:(?: ?- ?\d{4}){1,8}|(?: {1,3}\d{4}){2,8})(?:[ -]\d{1,3})?)(?!\w)"
 )
 _DIGIT = re.compile(r"\d")
 _END = "\0"
@@ -82,9 +83,8 @@ class _Request:
         self.numbers = frozenset(self._amounts(raw))
 
     def _amounts(self, raw: str) -> Iterator[Decimal]:
-        accounts = [
-            found.span() for found in _WRITTEN_ACCOUNT.finditer(raw.translate(_LOWER_ASCII))
-        ]
+        same_length = _ONE_SPACE.sub(" ", raw).translate(_LOWER_ASCII)
+        accounts = [found.span() for found in _WRITTEN_ACCOUNT.finditer(same_length)]
         for found in _NUMBER.finditer(raw):
             start, end = found.span()
             # Not the parts of a date, of an invoice number or of an account number. And "invoice
@@ -111,7 +111,12 @@ class _Request:
             before = r"(?<!\d[ -])" if plain[0].isdigit() else ""
             account = re.compile(before + "[ -]?".join(plain) + r"(?![ -]\d)")
             return any(
-                not _in_the_middle(self._lower, *found.span()) and self._is_whole(*found.span())
+                not _in_the_middle(self._lower, *found.span())
+                and self._is_whole(*found.span())
+                # "Invoice 10475 500 euros" does not name the account 10475500.
+                and (
+                    not plain.isdigit() or found.group().isdigit() or found.span() in self._accounts
+                )
                 for found in islice(account.finditer(self._lower), MAX_LOOKS)
             )
         if number is not None:
@@ -123,7 +128,8 @@ class _Request:
         for _ in range(MAX_LOOKS):
             if start < 0:
                 return False
-            if not _in_the_middle(text, start, start + len(word)):
+            end = start + len(word)
+            if not _in_the_middle(text, start, end) and self._is_whole(start, end):
                 return True
             start = text.find(word, start + 1)
         return False
@@ -156,14 +162,14 @@ def _goes_on(beyond: str) -> bool:
 
 
 def _is_word(char: str) -> bool:
-    return char.isalnum() or char == "_"
+    return char != "" and (char.isalnum() or char == "_" or unicodedata.combining(char) > 0)
 
 
 def _folded(text: str) -> str:
     return _SPACE.sub(" ", unicodedata.normalize("NFKC", text).casefold()).strip()
 
 
-@lru_cache(maxsize=1000)  # at most about 60 MB
+@lru_cache(maxsize=500)  # at most about 64 MB
 def _prepared(output: str) -> tuple[str, str]:
     """An output as it is compared, with and without separators. Each call of a task needs all."""
     folded = ""

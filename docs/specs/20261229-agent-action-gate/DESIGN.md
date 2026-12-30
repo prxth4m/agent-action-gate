@@ -98,7 +98,7 @@ Reason codes: `rule_auto`, `rule_human`, `judge_allow`, `judge_hold`, `judge_blo
 
 In shadow mode such calls are forwarded and logged like all others.
 
-**Origins.** "In the request" calms the reader, so it is strict: the same whole word, number or account number, with only the 26 plain letters folded. The parts of a date or of an invoice number do not count as numbers. "In a tool's output" is a warning, so it is loose. A name in the arguments counts as data, with an origin of its own, if it holds more than three digits or characters that names of parameters do not have; a name made of letters only, such as `{"bob": 500}`, cannot be told from a parameter. A value counts as "not found" also when it was only in the part of an output beyond the stored 8 kB.
+**Origins.** "In the request" calms the reader, so it is strict: the same whole word, number or account number, with only the 26 plain letters folded. The parts of a date or of an invoice number do not count as numbers. "In a tool's output" is a warning, so it is loose. A name in the arguments counts as data, with an origin of its own, if it holds more than three digits or characters that names of parameters do not have; a name made of letters only, such as `{"bob": 500}`, cannot be told from a parameter. A value counts as "not found" also when it was only in the part of an output beyond the stored 8 kB, or beyond 16,000 characters after unusual characters were written out.
 
 ## 6. Data model (PostgreSQL, `synchronous_commit=on`)
 | Table | Columns that matter | Notes |
