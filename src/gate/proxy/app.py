@@ -127,6 +127,10 @@ async def _beat(store: Store) -> None:
             await store.heartbeat()
         except StoreUnavailable as error:
             logger.error("no heartbeat, store unavailable: %s", error)
+        except Exception:
+            # A fault in one heartbeat must not end the later ones: other gates would take this one
+            # for dead, and doubtful calls would stay open.
+            logger.exception("no heartbeat")
 
 
 @asynccontextmanager

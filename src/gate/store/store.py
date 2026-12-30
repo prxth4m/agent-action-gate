@@ -7,7 +7,7 @@ gates write. All times come from the database clock, so gates cannot disagree ab
 import asyncio
 import json
 import time
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timedelta
 from importlib.resources import files
@@ -23,6 +23,7 @@ from gate.store.chain import GENESIS, answer_content, canonical_json, decision_c
 from gate.store.records import AnswerRow, Decision, ForwardState, HeldRow, NewCall, PastCall, Task
 from gate.store.session import (
     LOG_LOCK,
+    MOST_AT_ONCE,
     STORE_TIMEOUT_SECONDS,
     Connection,
     Refused,
@@ -103,6 +104,7 @@ class Store:
         self._unreported: dict[UUID, tuple[ForwardState, str | None, bool]] = {}
         self._late: set[UUID] = set()
         """Unreported calls whose first report failed. The agent already has their results."""
+        self._catching_up = asyncio.Lock()
 
         self._last_beat = float("-inf")
         self._others_may_be_late_until = float("-inf")
@@ -232,7 +234,7 @@ class Store:
             ]
 
         if self._late:
-            await self._report(list(self._late))
+            await self._catch_up()
         return await self._reader.run(run)
 
     async def record_decision(
@@ -340,7 +342,16 @@ class Store:
                 self._late.add(call_id)
             raise
 
-    async def _report(self, call_ids: Iterable[UUID]) -> None:
+    async def _catch_up(self) -> None:
+        """Store late reports, once for all decisions that wait for them."""
+        try:
+            async with asyncio.timeout(STORE_TIMEOUT_SECONDS), self._catching_up:
+                while late := list(self._late)[:MOST_AT_ONCE]:
+                    await self._report(late)
+        except TimeoutError as error:
+            raise StoreUnavailable("late reports are not stored yet") from error
+
+    async def _report(self, call_ids: Sequence[UUID]) -> None:
         """Store how calls ended. Each stays in the list until that is certain."""
         reports = [(id_, *self._unreported[id_]) for id_ in call_ids if id_ in self._unreported]
 
@@ -356,7 +367,7 @@ class Store:
             await self._writer.run(run)
         elif reports:
             await self._writer.locked(run)
-        for call_id, *_ in reports:
+        for call_id in call_ids:
             self._unreported.pop(call_id, None)
             self._late.discard(call_id)
 
@@ -526,7 +537,9 @@ class Store:
             )
 
         await self._writer.run(beat)
-        await self._report(list(self._unreported))
+        unreported = list(self._unreported)
+        for start in range(0, len(unreported), MOST_AT_ONCE):
+            await self._report(unreported[start : start + MOST_AT_ONCE])
         await self._settle_doubtful()
         now = time.monotonic()
         if self._last_beat + DEAD_AFTER.total_seconds() < now:
