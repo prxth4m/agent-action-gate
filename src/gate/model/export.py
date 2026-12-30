@@ -124,7 +124,7 @@ def export(
     reasons = [zones.reason(score, row.whole) for score, row in zip(scores, data, strict=True)]
     return {
         "chosen": chosen,
-        "files": card.files,
+        "files": card.identity,
         **{name: measured.to_json() for name, measured in found.items()},
         "allow": zones.allow,
         "block": zones.block,

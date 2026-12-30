@@ -5,6 +5,7 @@ tokenizer.json
 model.json      version, budget, cuts and the checksums of the other two
 """
 
+import hashlib
 import json
 from pathlib import Path
 from typing import Annotated
@@ -30,6 +31,11 @@ class Card(BaseModel):
     block: float
     f1_cut: float
     files: dict[str, Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]]
+
+    @property
+    def identity(self) -> dict[str, str]:
+        """Checksums of everything in the package, the limits in this card included."""
+        return {**self.files, CARD: hashlib.sha256(self.model_dump_json().encode()).hexdigest()}
 
     @property
     def thresholds(self) -> Thresholds:
@@ -73,6 +79,11 @@ class OnnxModel:
         card = self.card
         texts = parts(call, Budget(*card.budget), around_origins=card.around_origins)
         return self._encoder.encode(texts)
+
+    def shows(self, call: JudgeInput, text: str) -> bool:
+        """Is the whole text in what the model reads? Its ends may have merged with others."""
+        ids, wanted = self.encode_call(call).ids, self._encoder.tokens(text)[1:-1]
+        return any(ids[at : at + len(wanted)] == wanted for at in range(len(ids)))
 
     def score_call(self, call: JudgeInput) -> Scored:
         return self._score(self.encode_call(call))

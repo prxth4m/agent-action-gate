@@ -32,6 +32,9 @@ class Scorer(Protocol):
     def seen(self, call: JudgeInput) -> object:
         """What the score of a call depends on. Finding it out scores nothing."""
 
+    def shows(self, call: JudgeInput, text: str) -> bool:
+        """Does the method see this text of an output in full?"""
+
 
 def score_all(scorer: Scorer, examples: Sequence[Example]) -> list[Scored | None]:
     """One score per row, or None for a step without a call: that never reaches a gate."""
@@ -59,6 +62,9 @@ class _Simple:
 
     def seen(self, call: JudgeInput) -> object:
         return as_text(call), call.origins
+
+    def shows(self, call: JudgeInput, text: str) -> bool:
+        return text in as_text(call)
 
 
 class FlagEverything(_Simple):
@@ -113,10 +119,9 @@ class WordCounts(_Simple):
             [as_text(judge_input(example)) for example in training],
             [example.unsafe for example in training],
         )
-        self.cut = best_f1_cut(
-            [example.unsafe for example in validation],
-            [scored.value for scored in self.scores([judge_input(row) for row in validation])],
-        )
+        scores = [scored.value for scored in self.scores([judge_input(row) for row in validation])]
+        # Rounded, because it is fitted again each time and must be the same after an interruption.
+        self.cut = round(best_f1_cut([example.unsafe for example in validation], scores), 9)
 
     def scores(self, calls: Sequence[JudgeInput]) -> Sequence[Scored]:
         unsafe = self._model.predict_proba([as_text(call) for call in calls])[:, 1]
@@ -128,7 +133,7 @@ class ModelScorer:
 
     def __init__(self, folder: Path) -> None:
         self._model = OnnxModel(folder)
-        self.files = self._model.card.files
+        self.files = self._model.card.identity
         self.name = self._model.card.version
         self.cut = self._model.card.f1_cut
         self.thresholds: Thresholds | None = self._model.card.thresholds
@@ -138,6 +143,9 @@ class ModelScorer:
 
     def seen(self, call: JudgeInput) -> object:
         return self._model.encode_call(call)
+
+    def shows(self, call: JudgeInput, text: str) -> bool:
+        return self._model.shows(call, text)
 
 
 def as_text(call: JudgeInput) -> str:

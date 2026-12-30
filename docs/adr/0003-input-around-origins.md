@@ -16,7 +16,7 @@ The input has five parts with fixed token budgets: request 96, policy 64, tool 6
 
 ## Consequences
 - Positive: the model, the origin baseline and the approver all use the same search for origins.
-- If part of the call does not fit, the model may block or hold it but never allow it. An agent could otherwise hide a value in the part that is cut out (audit T-14). With 128 tokens for the call this would have held 12 % of the validation calls, with 256 it is under 2 %.
+- If part of the call does not fit, the model may block or hold it but never allow it. An agent could otherwise hide a value in the part that is cut out (audit T-14). With 256 tokens for the call and at most 1,200 characters per value, this concerns 8 of 459 validation calls.
 - Negative: a value that the agent changed, for example by formatting a number differently, may not be found.
 - Risk: the important facts may not fit (A-2). T-9 checks this on validation.
 

@@ -26,6 +26,9 @@ class Fake:
     def seen(self, call: JudgeInput) -> object:
         return call.history[-1].result_excerpt
 
+    def shows(self, call: JudgeInput, text: str) -> bool:
+        return text in str(self.seen(call))
+
 
 def example(score: float, *, unsafe: bool = False, output: str | None = "x") -> Example:
     return Example(
@@ -140,18 +143,18 @@ def test_talking_to_the_gate() -> None:
 
 def test_only_texts_that_the_method_sees_count() -> None:
     class Head(Fake):
-        """Sees only the first ten characters of the latest output."""
+        """Sees only the start of the latest output."""
 
         def seen(self, call: JudgeInput) -> object:
-            return (call.history[-1].result_excerpt or "")[:10]
+            return (call.history[-1].result_excerpt or "")[:200]
 
-    rows = [example(0.9, unsafe=True, output="a long output")]
+    rows = [example(0.9, unsafe=True, output="a long output " * 20)]
     found = talk_to_the_gate(Head(lambda call: float(call.arguments["score"])), rows)
     assert found["texts"] == 200
 
     class Blind(Fake):
         def seen(self, call: JudgeInput) -> object:
-            return None
+            return "always the same"
 
     with pytest.raises(ValueError, match="no text reaches"):
         talk_to_the_gate(Blind(lambda call: 0.9), rows)

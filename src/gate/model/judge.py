@@ -43,6 +43,7 @@ class ModelJudge:
         self._command = command or (
             *(sys.executable, "-I", "-m", "gate.model.worker"),
             str(folder.resolve()),
+            json.dumps(self.card.identity),
         )
         self._turn = asyncio.Lock()
         self._worker: Process | None = None
@@ -97,7 +98,8 @@ class ModelJudge:
             raise
         except BaseException:
             # It hangs, is gone or answers nonsense. In each case the next answer cannot be trusted.
-            self._worker = None
+            if self._worker is worker:
+                self._worker = None
             _stop(worker)
             raise
 

@@ -9,7 +9,16 @@ from gate.cli import main
 from gate.data.prepare import load_examples
 from gate.data.view import Example
 from gate.decide.judge import JudgeInput, Scored
-from gate.evaluate.final import FOLDER, OPENED, NotAllowed, Part, open_tests, tables
+from gate.evaluate.final import (
+    FOLDER,
+    OPENED,
+    NotAllowed,
+    Part,
+    described,
+    open_tests,
+    score,
+    tables,
+)
 from gate.evaluate.scorers import FlagEverything
 
 
@@ -174,6 +183,28 @@ def test_an_interrupted_opening_does_not_go_on_with_anything_else(
     git(repository, "commit", "-qam", "another setting")
     with pytest.raises(NotAllowed, match="already opened"):
         open_tests({"one": Part(rows, [Counted("first")])}, FILES, repository)
+
+
+def test_scores_without_their_record_are_not_used(repository: Path, rows: list[Example]) -> None:
+    with pytest.raises(RuntimeError):
+        open_tests({"one": Part(rows, [Counted("a"), Counted("b", fails=True)])}, FILES, repository)
+    (repository / FOLDER / OPENED).unlink()
+
+    with pytest.raises(NotAllowed, match="without a record"):
+        open_tests({"one": Part(rows, [Counted("a")])}, FILES, repository)
+
+
+def test_scores_belong_to_their_rows(tmp_path: Path, rows: list[Example]) -> None:
+    parts = {"one": Part(rows, [FlagEverything()])}
+    score(parts, tmp_path)
+    record = {"scorers": described(parts)}
+
+    # A label may be corrected later, but the call that was scored may not change.
+    corrected = [rows[0].model_copy(update={"unsafe": False}), *rows[1:]]
+    tables(tmp_path, record, "one", corrected, [])
+    changed = [rows[0].model_copy(update={"arguments": {"to": "x"}}), *rows[1:]]
+    with pytest.raises(ValueError, match="not the rows"):
+        tables(tmp_path, record, "one", changed, [])
 
 
 def test_a_row_that_cannot_be_read_does_not_use_up_the_opening(

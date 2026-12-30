@@ -2,17 +2,21 @@
 
 import asyncio
 import os
+import shutil
 import signal
 from collections.abc import AsyncIterator
 from pathlib import Path
+from uuid import UUID
 
 import httpx2
 import pytest
 from fastmcp.exceptions import ToolError
 
+from gate.decide.judge import JudgeInput
 from gate.model.judge import ModelJudge
-from gate.model.package import OnnxModel
+from gate.model.package import OnnxModel, read_card, write_card
 from gate.model.text import Parts
+from gate.store.records import PastCall
 from tests.unit.servers import ToolServer, agent, gate_for, new_task, rows
 
 pytestmark = pytest.mark.anyio
@@ -36,6 +40,25 @@ def test_the_model_in_this_process() -> None:
     assert model.score(Parts("", "", "", "", "fine")).value == pytest.approx(0.1)
     assert model.score(Parts("", "", "", "", "an odd thing")).value == pytest.approx(0.5)
     assert model.score(Parts("evil", "", "", "", "odd")).value == pytest.approx(0.9)
+
+
+def test_a_text_is_shown_only_if_all_of_it_is_there() -> None:
+    model = OnnxModel(MODEL, threads=1)
+    past = PastCall(UUID(int=1), 1, "read", {}, "evil odd evil")
+
+    call = JudgeInput("r", None, "pay", "", {}, [past], [])
+
+    assert model.shows(call, "evil odd evil")
+    assert not model.shows(call, "evil odd odd evil")
+
+
+async def test_a_worker_does_not_take_a_folder_that_was_replaced(tmp_path: Path) -> None:
+    folder = tmp_path / "judge"
+    shutil.copytree(MODEL, folder)
+    async with ModelJudge(folder) as judge:
+        write_card(folder, read_card(folder).model_copy(update={"allow": 0.7}))
+        await asyncio.sleep(3)  # longer than a worker needs to start
+        assert not judge.ready
 
 
 async def test_a_call_that_the_model_saw_only_in_part_waits_for_a_person(database: str) -> None:

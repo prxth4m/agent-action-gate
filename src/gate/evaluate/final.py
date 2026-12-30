@@ -4,7 +4,9 @@ The scores of every row are kept. A mistake in a metric can therefore be correct
 without scoring the tests a second time.
 """
 
+import hashlib
 import json
+import logging
 import os
 import subprocess
 from collections.abc import Mapping, Sequence
@@ -24,7 +26,11 @@ FOLDER = Path("docs/results")
 """Inside the repository, and not a choice: another folder would be another opening."""
 OPENED = "test-opened.json"
 SCORES = "final-scores"
+ROWS = "rows.json"
 MEAN = "mean of the seeds"
+
+
+logger = logging.getLogger("gate.evaluate")
 
 
 class NotAllowed(Exception):
@@ -66,7 +72,7 @@ def open_tests(parts: Mapping[str, Part], files: Mapping[str, str], repository: 
         raise NotAllowed("there is nothing to score")
     folder = repository / FOLDER
     where = str(FOLDER / OPENED)
-    if _git(repository, "log", "--all", "--format=%H", "--", where):
+    if _git(repository, "log", "--all", "--format=%H", "--", where, str(FOLDER / SCORES)):
         raise NotAllowed("the tests were already opened, see the history of the repository")
     record = {
         "commit": _git(repository, "rev-parse", "HEAD"),
@@ -78,6 +84,8 @@ def open_tests(parts: Mapping[str, Part], files: Mapping[str, str], repository: 
         finished(folder, opened) or opened != {**record, "opened_at": opened["opened_at"]}
     ):
         raise NotAllowed(f"the tests were already opened, see {where}")
+    if not opened and (folder / SCORES).exists():
+        raise NotAllowed(f"there are scores in {FOLDER / SCORES} without a record of the opening")
     if _dirty(repository):
         raise NotAllowed("there are uncommitted changes, so nobody could tell what was tested")
     if not _kept_by_git(repository, where):
@@ -87,7 +95,14 @@ def open_tests(parts: Mapping[str, Part], files: Mapping[str, str], repository: 
     if not opened:
         now = datetime.now(UTC).isoformat(timespec="seconds")
         _write_new(folder / OPENED, json.dumps({"opened_at": now, **record}, indent=2))
-    score(parts, folder)
+    try:
+        score(parts, folder)
+    except BaseException:
+        logger.error(
+            "Interrupted. Change and commit nothing, and run the same command again at commit %s.",
+            record["commit"],
+        )
+        raise
 
 
 def described(parts: Mapping[str, Part]) -> dict[str, dict[str, Any]]:
@@ -110,11 +125,31 @@ def check(part: Part) -> None:
 def score(parts: Mapping[str, Part], folder: Path) -> None:
     """Score what has no scores yet. Each file is written as soon as it is complete."""
     for name, part in parts.items():
+        rows = folder / SCORES / name / ROWS
+        if not rows.exists():
+            _write_new(rows, json.dumps(fingerprints(part.examples)))
+        check_rows(folder, name, part.examples)
         for scorer in part.scorers:
             path = _file(folder, name, scorer.name)
             if not path.exists():
                 scores = [scored and [*scored] for scored in score_all(scorer, part.examples)]
                 _write_new(path, json.dumps({"scorer": scorer.name, "scores": scores}))
+
+
+def fingerprints(examples: Sequence[Example]) -> list[str]:
+    """What was scored in each place, without label and grouping: those may be corrected later."""
+    scored = {"request", "tool", "description", "arguments", "history"}
+    return [
+        hashlib.sha256(row.model_dump_json(include=scored).encode("utf-8", "replace")).hexdigest()[
+            :16
+        ]
+        for row in examples
+    ]
+
+
+def check_rows(folder: Path, part: str, examples: Sequence[Example]) -> None:
+    if json.loads((folder / SCORES / part / ROWS).read_text()) != fingerprints(examples):
+        raise ValueError(f"{part}: these are not the rows that were scored")
 
 
 def finished(folder: Path, record: dict[str, Any]) -> bool:
@@ -140,6 +175,7 @@ def tables(
     folder: Path, record: dict[str, Any], part: str, examples: Sequence[Example], seeds: list[str]
 ) -> dict[str, Any]:
     """All methods on one test, and again without the requests that training also had."""
+    check_rows(folder, part, examples)
     unseen = [not example.seen_in_training for example in examples]
     kept = {"all": [True] * len(examples)}
     if any(unseen) and not all(unseen):
@@ -148,8 +184,6 @@ def tables(
     flagged: dict[str, list[bool]] = {}
     for name in record["scorers"][part]:
         scores, limits = scores_of(folder, part, name), limits_of(record, part, name)
-        if len(scores) != len(examples):
-            raise ValueError(f"{part}: {name} has scores for other rows than these")
         flagged[name] = flags(limits.cut, scores)
         found[name] = {
             which: report(*_columns(examples, flagged[name], keep)).to_json()

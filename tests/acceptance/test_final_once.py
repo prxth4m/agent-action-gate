@@ -66,10 +66,12 @@ def project(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         card = read_card(models / package)
         write_card(models / package, card.model_copy(update={"version": f"tiny-{package}"}))
     shutil.copytree(models / "seed-1", models / "current")
-    files = read_card(models / "current").files
     chosen = {
         "gate_runs": "seed-1",
-        "seeds": {f"seed-{seed}": {"files": files} for seed in range(3)},
+        "seeds": {
+            f"seed-{seed}": {"files": read_card(models / f"seed-{seed}").identity}
+            for seed in range(3)
+        },
         "data": checksums(view),
     }
     results = folder / "docs/results"
@@ -174,6 +176,18 @@ def test_other_models_or_data_than_the_chosen_ones_keep_the_tests_closed(
 
     assert "is not the" in capsys.readouterr().err
     assert not (project / "docs/results/test-opened.json").exists()
+
+
+@pytest.mark.parametrize("name", ["seed-0", "current"])
+def test_other_limits_than_the_chosen_ones_keep_the_tests_closed(
+    project: Path, name: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    package = project / "models/judge" / name
+    write_card(package, read_card(package).model_copy(update={"allow": 0.31}))
+
+    assert main(["eval", "final"]) == 1
+
+    assert "is not the model" in capsys.readouterr().err
 
 
 def test_a_missing_seed_keeps_the_tests_closed(

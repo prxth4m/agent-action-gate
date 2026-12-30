@@ -16,6 +16,9 @@ def main() -> None:
     # The answers get the real standard output. Whatever a library prints goes to standard error.
     answers, sys.stdout = sys.stdout, sys.stderr
     model = OnnxModel(Path(sys.argv[1]))
+    if json.dumps(model.card.identity) != sys.argv[2]:
+        # The folder was replaced while the gate ran. The gate still has the limits of the old model.
+        sys.exit("this is not the model that the gate was started with")
     model.score(Parts("", "", "", "", ""))  # the first run is slow
     print("ready", file=answers, flush=True)
     for line in sys.stdin:

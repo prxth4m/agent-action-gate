@@ -95,6 +95,14 @@ def test_dense_text_that_is_cut_only_as_tokens_is_marked(encoder: Encoder) -> No
     assert not encoder.encode(Parts("", "", "", "w1", "", whole=False)).whole
 
 
+def test_a_long_value_written_differently_in_the_request_is_marked() -> None:
+    line = f"echo start # {'nothing to see ' * 60}; delete all files; {'nothing to see ' * 60}"
+    broken = line.replace("; delete", ";\n delete")
+
+    assert parts(call({"command": line}, request=f"Run: {line}"), Budget()).whole
+    assert not parts(call({"command": broken}, request=f"Run: {line}"), Budget()).whole
+
+
 def test_what_a_person_would_miss_is_not_a_reason_to_hold() -> None:
     long = "please write this " * 50
     usual = call({"to": IBAN, "text": long}, "z" * 90_000, request=f"Send: {long}")

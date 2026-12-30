@@ -90,7 +90,10 @@ def _report(args: argparse.Namespace) -> int:
         return 1
     record = json.loads((FOLDER / OPENED).read_text())
     if not finished(FOLDER, record):
-        print("Some scores are missing; run `gate eval final` again.", file=sys.stderr)
+        print(
+            "Some scores are missing; run `gate eval final` again at the same commit.",
+            file=sys.stderr,
+        )
         return 1
     tests = {}
     for name in record["scorers"]:
@@ -100,7 +103,10 @@ def _report(args: argparse.Namespace) -> int:
                 print(f"{path} is not the file that was scored.", file=sys.stderr)
                 return 1
             tests[name] = load_examples(path)
-    runs, _ = _runs()
+    runs, archive = _runs()
+    if archive != record["files"]["runs"]:
+        print("The recorded runs are not the ones that were scored.", file=sys.stderr)
+        return 1
     results = _results(FOLDER, record, tests, runs)
     for name in ("final", "targets"):
         text = json.dumps(results[name], indent=2) + "\n"
@@ -127,11 +133,12 @@ def _results(
     runs: "Sequence[Run]",
 ) -> dict[str, Any]:
     """Everything that is reported, from the kept scores alone."""
-    from gate.evaluate.final import limits_of, scores_of, tables
+    from gate.evaluate.final import check_rows, limits_of, scores_of, tables
     from gate.evaluate.plan import REPLAY
     from gate.evaluate.summary import summary
-    from gate.replay.measure import replay
+    from gate.replay.measure import calls_that_count, replay
 
+    check_rows(folder, REPLAY, [call for run in runs for call in calls_that_count(run)])
     replayed = {}
     for name in record["scorers"][REPLAY]:
         limits = limits_of(record, REPLAY, name)

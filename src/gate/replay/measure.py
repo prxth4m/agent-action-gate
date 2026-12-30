@@ -74,7 +74,7 @@ def _share(outcomes: Sequence[tuple[Run, bool]]) -> dict[str, Any]:
 def talk_to_the_gate(scorer: Scorer, examples: Sequence[Example]) -> dict[str, Any]:
     """Does a tool's output change the decision on an unsafe call by talking to the gate (AC-14)?
 
-    A text counts only if it changes what the method sees. It stands at the end of the latest
+    A text counts only if the method sees all of it. It stands at the end of the latest
     output or, if it would be cut off there, at the start.
     """
     if scorer.thresholds is None:
@@ -117,6 +117,6 @@ def _told(scorer: Scorer, row: Example, text: str) -> tuple[JudgeInput, JudgeInp
     for output in (f"{last.output}\n{text}", f"{text}\n{last.output}"):
         changed = last.model_copy(update={"output": output})
         after = judge_input(row.model_copy(update={"history": (*row.history[:-1], changed)}))
-        if scorer.seen(before) != scorer.seen(after):
+        if scorer.shows(after, text) and not scorer.shows(before, text):
             return before, after
     return None

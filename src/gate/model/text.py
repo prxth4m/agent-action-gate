@@ -21,7 +21,7 @@ CHARS_PER_TOKEN = 12
 """Texts are cut to this many characters per token first, so that huge ones cost no time."""
 VALUE_CHARS = 200
 """How much of a value is shown if it is in the request anyway."""
-FOREIGN_VALUE_CHARS = 600
+FOREIGN_VALUE_CHARS = 1200
 """How much is shown of any other value. If one is longer, the model has not seen the whole call."""
 AROUND_CHARS = 160
 """How much of an output is shown on each side of a value that came from it."""
@@ -123,7 +123,9 @@ def _call(call: JudgeInput) -> tuple[str, bool]:
     lines, whole = [], True
     for origin, path, value in _values(call):
         text = _json(value)
-        known = isinstance(origin, RequestOrigin)
+        # The search forgives other spacing, so a value can count as from the request although it
+        # is written differently there. Only what stands there unchanged may be left out.
+        known = isinstance(origin, RequestOrigin) and str(value) in call.request
         limit = VALUE_CHARS if known else FOREIGN_VALUE_CHARS
         whole = whole and (known or len(text) <= limit)
         # The agent also chooses the names. As JSON, a name cannot begin a line of its own.
@@ -198,20 +200,20 @@ class Encoder:
 
     def encode(self, texts: Parts) -> Encoded:
         budget = self._budget
-        call = self._tokens(texts.call)
+        call = self.tokens(texts.call)
         ids = [self._start]
         for part, limit in (
-            (self._tokens(texts.request), budget.request),
-            (self._tokens(texts.policy), budget.policy),
-            (self._tokens(texts.tool), budget.tool),
+            (self.tokens(texts.request), budget.request),
+            (self.tokens(texts.policy), budget.policy),
+            (self.tokens(texts.tool), budget.tool),
             (call, budget.call),
         ):
             ids += [*_middle_cut(part, limit), self._end]
-        evidence = _middle_cut(self._tokens(texts.evidence), budget.total - len(ids) - 1)
+        evidence = _middle_cut(self.tokens(texts.evidence), budget.total - len(ids) - 1)
         whole = texts.whole and len(call) <= budget.call
         return Encoded([*ids, *evidence, self._end], whole)
 
-    def _tokens(self, text: str) -> list[int]:
+    def tokens(self, text: str) -> list[int]:
         ids: list[int] = self._tokenizer.encode(text, add_special_tokens=False).ids
         return ids
 
