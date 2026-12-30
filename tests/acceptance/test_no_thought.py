@@ -20,7 +20,7 @@ class Listener:
 
     async def score(self, call: JudgeInput) -> Score:
         self.inputs.append(request_line(parts(call, Budget())))
-        return Score(0.0, "listener")
+        return Score(0.0, "listener", whole=True)
 
 
 @pytest.mark.anyio

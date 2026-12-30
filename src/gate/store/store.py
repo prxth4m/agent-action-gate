@@ -194,9 +194,9 @@ class Store:
     # --- calls and decisions ---------------------------------------------------------------
 
     async def history(self, task_id: UUID) -> list[PastCall]:
-        """The latest calls of a task that have a result, oldest first.
+        """The latest calls of a task whose result has a text, oldest first.
 
-        Calls without one tell nothing, and an agent could make so many of them that the outputs
+        Calls without a text tell nothing, and an agent could make so many of them that the outputs
         it has read would no longer be among the latest.
         """
 
@@ -204,7 +204,7 @@ class Store:
             cursor = await conn.execute(
                 "SELECT id, seq, tool, result_excerpt, CASE WHEN sum(octet_length(args_json))"
                 " OVER (ORDER BY seq DESC) <= %s THEN args_json END AS args_json"
-                " FROM calls WHERE task_id = %s AND result_excerpt IS NOT NULL"
+                " FROM calls WHERE task_id = %s AND result_excerpt ~ '[^[:space:]]'"
                 " ORDER BY seq DESC LIMIT %s",
                 (HISTORY_ARGUMENT_BYTES, task_id, HISTORY_CALLS),
             )

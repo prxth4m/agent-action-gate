@@ -110,8 +110,9 @@ class ModelJudge:
             started = clock()
             try:
                 await self._run_worker()
-            except (OSError, ValueError, TimeoutError) as error:
-                # For example no memory or no free file handle. That may pass.
+            except Exception as error:  # noqa: BLE001
+                # For example no memory or no free file handle. That may pass. Whatever it is, the
+                # gate must not stay without its judge until somebody restarts it.
                 logger.warning("judge could not start: %s", type(error).__name__)
             if clock() - started > STABLE_SECONDS:
                 pause = FIRST_PAUSE

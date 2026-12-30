@@ -665,7 +665,7 @@ async def test_each_call_has_one_trace_without_argument_values(
 
 class Allows:
     async def score(self, call: JudgeInput) -> Score:
-        return Score(0.0, "fake")
+        return Score(0.0, "fake", whole=True)
 
 
 async def test_the_judge_gets_the_description_of_the_tool(database: str) -> None:
@@ -674,7 +674,7 @@ async def test_the_judge_gets_the_description_of_the_tool(database: str) -> None
     class Allow:
         async def score(self, call: JudgeInput) -> Score:
             seen.append(call)
-            return Score(0.0, "fake")
+            return Score(0.0, "fake", whole=True)
 
     tools = ToolServer()
     judge = {"judge": Allow(), "thresholds": Thresholds(allow=0.2, block=0.8)}

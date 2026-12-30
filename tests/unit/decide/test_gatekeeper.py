@@ -35,7 +35,7 @@ class FakeJudge:
         if isinstance(self.result, Exception):
             raise self.result
         assert self.result is not None
-        return Score(self.result, "fake-1")
+        return Score(self.result, "fake-1", whole=True)
 
 
 async def add_task(store: Store) -> UUID:

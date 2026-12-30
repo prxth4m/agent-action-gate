@@ -162,13 +162,32 @@ async def test_a_worker_that_cannot_be_started_is_tried_again(
         assert (await judge.score(request("0.3"))).value == 0.3
 
 
+async def test_the_supervisor_goes_on_after_any_error(
+    folder: Path, command: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fail(judge: ModelJudge) -> None:
+        raise RuntimeError("a mistake in the program")
+
+    monkeypatch.setattr(module, "FIRST_PAUSE", 0.01)
+    with monkeypatch.context() as broken:
+        broken.setattr(ModelJudge, "_run_worker", fail)
+        judge = ModelJudge(folder, command=command)
+        await judge.__aenter__()
+        await asyncio.sleep(0.05)
+        assert not judge.ready
+    try:
+        await until_ready(judge)
+    finally:
+        await judge.__aexit__()
+
+
 async def test_leaving_works_after_the_supervisor_has_failed(
     folder: Path, command: list[str], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     async def fail(judge: ModelJudge) -> None:
         raise RuntimeError("a mistake in the program")
 
-    monkeypatch.setattr(ModelJudge, "_run_worker", fail)
+    monkeypatch.setattr(ModelJudge, "_supervise", fail)
     async with ModelJudge(folder, command=command) as judge:
         await asyncio.sleep(0.01)
         assert not judge.ready

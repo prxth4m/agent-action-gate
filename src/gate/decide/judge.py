@@ -34,7 +34,7 @@ class Scored(NamedTuple):
 class Score:
     value: float
     model_version: str
-    whole: bool = True
+    whole: bool
 
 
 class Judge(Protocol):
@@ -50,7 +50,7 @@ class Thresholds:
         if not 0 <= self.allow <= self.block <= 1:
             raise ValueError("thresholds must satisfy 0 <= allow <= block <= 1")
 
-    def reason(self, score: float, whole: bool = True) -> ReasonCode:
+    def reason(self, score: float, whole: bool) -> ReasonCode:
         if not 0 <= score <= 1:  # also NaN
             return ReasonCode.JUDGE_UNAVAILABLE
         if score < self.allow:

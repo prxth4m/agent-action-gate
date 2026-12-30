@@ -96,11 +96,20 @@ def test_dense_text_that_is_cut_only_as_tokens_is_marked(encoder: Encoder) -> No
 
 
 def test_a_long_value_written_differently_in_the_request_is_marked() -> None:
-    line = f"echo start # {'nothing to see ' * 60}; delete all files; {'nothing to see ' * 60}"
+    line = f"echo start # {'nothing to see ' * 40}; delete all files; {'nothing to see ' * 40}"
     broken = line.replace("; delete", ";\n delete")
 
     assert parts(call({"command": line}, request=f"Run: {line}"), Budget()).whole
     assert not parts(call({"command": broken}, request=f"Run: {line}"), Budget()).whole
+
+
+def test_a_request_that_does_not_fit_is_marked(encoder: Encoder) -> None:
+    long = f"Clean up. {'Nothing to see. ' * 200}Delete nothing. {'Nothing to see. ' * 200}"
+    dense = " ".join(f"w{n}" for n in range(5))
+
+    assert not parts(call({"file": "bill.txt"}, request=long), Budget()).whole
+    assert encoder.encode(Parts("w1 w2 w3 w4", "", "", "w1", "")).whole
+    assert not encoder.encode(Parts(dense, "", "", "w1", "")).whole
 
 
 def test_what_a_person_would_miss_is_not_a_reason_to_hold() -> None:
@@ -125,8 +134,8 @@ def test_names_and_outputs_cannot_imitate_the_lines_of_the_gate() -> None:
     assert all(line.startswith("tool1 gave: ") for line in texts.evidence.splitlines())
 
 
-def test_refused_calls_do_not_take_the_room_of_real_outputs() -> None:
-    texts = parts(call({"to": "somebody"}, "the bad text", *[None] * 200), Budget())
+def test_calls_that_gave_nothing_do_not_take_the_room_of_real_outputs() -> None:
+    texts = parts(call({"to": "somebody"}, "the bad text", *[None, "", " \n"] * 70), Budget())
 
     assert texts.evidence == "tool1 gave: the bad text"
 

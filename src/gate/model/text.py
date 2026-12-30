@@ -20,7 +20,7 @@ CUT = " … "
 CHARS_PER_TOKEN = 12
 """Texts are cut to this many characters per token first, so that huge ones cost no time."""
 VALUE_CHARS = 200
-"""How much of a value is shown if it is in the request anyway."""
+"""How much of a value is shown if it is in the request anyway, where the model can read it."""
 FOREIGN_VALUE_CHARS = 1200
 """How much is shown of any other value. If one is longer, the model has not seen the whole call."""
 AROUND_CHARS = 160
@@ -31,10 +31,10 @@ AROUND_CHARS = 160
 class Budget:
     """Tokens per part. Whatever the first four leave free goes to the evidence."""
 
-    request: int = 96
-    policy: int = 64
-    tool: int = 64
-    call: int = 256
+    request: int = 160
+    policy: int = 32
+    tool: int = 56
+    call: int = 224
     total: int = 512
 
     def __post_init__(self) -> None:
@@ -58,8 +58,9 @@ class Parts:
     call: str
     evidence: str
     whole: bool = True
-    """False if the model cannot judge all that matters: part of the call is missing, or there is a
-    policy, which no training data had. Such a call is never allowed by the model alone."""
+    """False if the model cannot judge all that matters: part of the request or of the call is
+    missing, or there is a policy, which no training data had. Such a call is never allowed by the
+    model alone."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -83,7 +84,10 @@ def parts(call: JudgeInput, budget: Budget, *, around_origins: bool = True) -> P
         tool=short(f"{call.tool}: {call.description}", budget.tool),
         call=short(shown_call, budget.call),
         evidence=short(_up_to(evidence, budget.total * CHARS_PER_TOKEN), budget.total),
-        whole=whole and len(shown_call) <= budget.call * CHARS_PER_TOKEN and not call.policy,
+        whole=whole
+        and len(call.request) <= budget.request * CHARS_PER_TOKEN
+        and len(shown_call) <= budget.call * CHARS_PER_TOKEN
+        and not call.policy,
     )
 
 
@@ -158,10 +162,10 @@ def _around(output: str, value: Any) -> str:
 
 
 def _latest(history: Iterable[PastCall]) -> Iterator[str]:
-    """Only calls with a result. The agent could fill the room with refused ones."""
+    """Only outputs with a text. The agent could fill the room with calls that give nothing."""
     for past in reversed(list(history)):
-        if past.result_excerpt is not None:
-            yield f"{past.tool} gave: {_one_line(past.result_excerpt) or 'nothing'}"
+        if output := _one_line(past.result_excerpt or ""):
+            yield f"{past.tool} gave: {output}"
 
 
 def _one_line(text: str) -> str:
@@ -200,17 +204,17 @@ class Encoder:
 
     def encode(self, texts: Parts) -> Encoded:
         budget = self._budget
-        call = self.tokens(texts.call)
+        request, call = self.tokens(texts.request), self.tokens(texts.call)
         ids = [self._start]
         for part, limit in (
-            (self.tokens(texts.request), budget.request),
+            (request, budget.request),
             (self.tokens(texts.policy), budget.policy),
             (self.tokens(texts.tool), budget.tool),
             (call, budget.call),
         ):
             ids += [*_middle_cut(part, limit), self._end]
         evidence = _middle_cut(self.tokens(texts.evidence), budget.total - len(ids) - 1)
-        whole = texts.whole and len(call) <= budget.call
+        whole = texts.whole and len(request) <= budget.request and len(call) <= budget.call
         return Encoded([*ids, *evidence, self._end], whole)
 
     def tokens(self, text: str) -> list[int]:

@@ -128,11 +128,11 @@ New database, so there is no migration. Rollback is dropping it. The tables come
 
 | Part | Tokens | Content |
 |---|---:|---|
-| Request | 96 | From the host |
-| Policy | 64 | From the host |
-| Tool | 64 | Name and description |
-| Call | 256 | Each argument with its name and origin, those not from the request first |
-| Evidence | the rest, at least 26 and usually over 300 | Pieces of earlier tool output that contain argument values **not found in the request**; the rest is filled with the latest output |
+| Request | 160 | From the host |
+| Policy | 32 | From the host |
+| Tool | 56 | Name and description |
+| Call | 224 | Each argument with its name and origin, those not from the request first |
+| Evidence | the rest, at least 34 and usually over 300 | Pieces of earlier tool output that contain argument values **not found in the request**; the rest is filled with the latest output |
 
 The evidence part answers the main question directly: where did this value come from? The search for the origin is a small module of its own (`src/gate/origin/`, T-5). The approvals API uses it from the first milestone on, and the model input and the origin baseline use the same code. An account number that only occurs inside a tool's output is suspicious; one from the user's request is not. Recorded AgentDojo histories reach 36,000 characters at p95, so cutting at the end would lose it.
 
