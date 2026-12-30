@@ -42,6 +42,20 @@ jobs:
       - run: make typecheck
       - run: make test
 
+  training: # The only job with the training packages (about 5 GB).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.12.1"
+          python-version: "3.13"
+      - run: make setup-train
+      - run: uv run --frozen --group train pytest -q tests/unit/model/test_train.py
+
   container:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
