@@ -7,7 +7,7 @@ gates write. All times come from the database clock, so gates cannot disagree ab
 import asyncio
 import json
 import time
-from collections.abc import AsyncIterator, Awaitable, Callable
+from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager, suppress
 from datetime import datetime, timedelta
 from importlib.resources import files
@@ -16,13 +16,24 @@ from uuid import UUID
 
 import psycopg
 from psycopg import sql
-from psycopg.rows import DictRow, dict_row
+from psycopg.rows import DictRow
 
 from gate.contracts import VERDICT_OF, ReasonCode, ToolMode, Verdict
 from gate.store.chain import GENESIS, answer_content, canonical_json, decision_content, entry_hash
 from gate.store.records import AnswerRow, Decision, ForwardState, HeldRow, NewCall, PastCall, Task
+from gate.store.session import (
+    LOG_LOCK,
+    STORE_TIMEOUT_SECONDS,
+    Connection,
+    Refused,
+    Session,
+    StoreUnavailable,
+    Writer,
+    connect,
+)
 
-STORE_TIMEOUT_SECONDS = 1.0
+__all__ = ["Store", "StoreUnavailable"]
+
 EXCERPT_BYTES = 8_000
 MAX_TOOL_NAME_CHARS = 256
 HISTORY_CALLS = 200
@@ -37,15 +48,7 @@ DEAD_AFTER = timedelta(seconds=6)
 DOUBT_SECONDS = 5.0
 ANSWERS_CHANNEL = "gate_answers"
 
-_LOG_LOCK = 0x67617465  # "gate"
-_SCHEMA_LOCK = _LOG_LOCK + 1
-# The server ends a transaction whose gate has stopped responding, so it cannot keep the log lock.
-_SESSION = (
-    "-c synchronous_commit=on -c statement_timeout=1000 -c lock_timeout=1000 "
-    "-c idle_in_transaction_session_timeout=1000 -c timezone=UTC "
-    # A plan made while the tables were empty would stay in use while they grow.
-    "-c plan_cache_mode=force_custom_plan"
-)
+_SCHEMA_LOCK = LOG_LOCK + 1
 
 _HELD: LiteralString = """
     SELECT c.id, c.task_id, t.request, t.policy, c.tool, c.args_json, c.masked_json,
@@ -53,12 +56,6 @@ _HELD: LiteralString = """
     FROM approvals a JOIN calls c ON c.id = a.call_id JOIN tasks t ON t.id = c.task_id
     JOIN log l ON l.seq = a.decision_seq
     WHERE a.answer IS NULL AND a.deadline > clock_timestamp()"""
-
-type Connection = psycopg.AsyncConnection[DictRow]
-
-
-class StoreUnavailable(Exception):
-    """The store did not confirm the operation. A write may or may not have happened."""
 
 
 def storable(text: str) -> str:
@@ -73,12 +70,6 @@ def excerpt(text: str) -> str:
 def fits(text: str) -> bool:
     """Whether the excerpt of a result is all of it."""
     return len(storable(text).encode("utf-8")) <= EXCERPT_BYTES
-
-
-async def connect(dsn: str, *, options: str = _SESSION) -> Connection:
-    return await psycopg.AsyncConnection.connect(
-        dsn, autocommit=True, row_factory=dict_row, options=options
-    )
 
 
 async def init_schema(dsn: str) -> list[str]:
@@ -104,8 +95,8 @@ class Store:
     def __init__(self, dsn: str, gate_id: UUID) -> None:
         self.gate_id = gate_id
         self._dsn = dsn
-        self._reader = _Session(dsn)
-        self._writer = _Session(dsn)
+        self._reader = Session(dsn)
+        self._writer = Writer(dsn)
         # Writes that were not confirmed. The heartbeat brings the database in line with what
         # really happened: a doubtful call was never forwarded, an unreported one has ended.
         self._doubtful: dict[UUID, float] = {}
@@ -240,12 +231,8 @@ class Store:
                 for row in reversed(kept)
             ]
 
-        async def catch_up(conn: Connection) -> None:
-            for call_id in list(self._late):
-                await self._report(conn, call_id)
-
         if self._late:
-            await self._writer.run(catch_up)
+            await self._report(list(self._late))
         return await self._reader.run(run)
 
     async def record_decision(
@@ -323,7 +310,7 @@ class Store:
 
         try:
             return await self._writer.locked(run)
-        except StoreUnavailable:
+        except (StoreUnavailable, asyncio.CancelledError):
             self._doubtful[call.id] = time.monotonic()
             raise
 
@@ -346,28 +333,32 @@ class Store:
         text = None if result is None else excerpt(result)
         self._unreported[call_id] = (state, text, whole and (result is None or fits(result)))
 
-        async def run(conn: Connection) -> None:
-            await self._report(conn, call_id)
-
         try:
-            await self._writer.run(run)
+            await self._report([call_id])
         except BaseException:
             if call_id in self._unreported:
                 self._late.add(call_id)
             raise
 
-    async def _report(self, conn: Connection, call_id: UUID) -> None:
-        if call_id not in self._unreported:
+    async def _report(self, call_ids: Iterable[UUID]) -> None:
+        """Store how calls ended. Each stays in the list until that is certain."""
+        reports = [(id_, *self._unreported[id_]) for id_ in call_ids if id_ in self._unreported]
+
+        async def run(conn: Connection) -> None:
+            for call_id, state, result, whole in reports:
+                await conn.execute(
+                    "UPDATE calls SET forward_state = %s, result_excerpt = %s, result_whole = %s"
+                    " WHERE id = %s AND forward_state IN ('approved', 'forwarding', 'unknown')",
+                    (state, result, whole, call_id),
+                )
+
+        if len(reports) == 1:
+            await self._writer.run(run)
+        elif reports:
+            await self._writer.locked(run)
+        for call_id, *_ in reports:
+            self._unreported.pop(call_id, None)
             self._late.discard(call_id)
-            return  # The heartbeat was quicker.
-        state, result, whole = self._unreported[call_id]
-        await conn.execute(
-            "UPDATE calls SET forward_state = %s, result_excerpt = %s, result_whole = %s"
-            " WHERE id = %s AND forward_state IN ('approved', 'forwarding', 'unknown')",
-            (state, result, whole, call_id),
-        )
-        self._unreported.pop(call_id, None)
-        self._late.discard(call_id)
 
     # --- held calls ------------------------------------------------------------------------
 
@@ -512,8 +503,6 @@ class Store:
                 " ON CONFLICT (id) DO UPDATE SET last_seen = excluded.last_seen",
                 (self.gate_id,),
             )
-            for call_id in list(self._unreported):
-                await self._report(conn, call_id)
 
         async def tidy_dead(conn: Connection) -> None:
             dead: LiteralString = (
@@ -537,6 +526,7 @@ class Store:
             )
 
         await self._writer.run(beat)
+        await self._report(list(self._unreported))
         await self._settle_doubtful()
         now = time.monotonic()
         if self._last_beat + DEAD_AFTER.total_seconds() < now:
@@ -614,7 +604,7 @@ class Store:
         return closed
 
 
-class TaskClosed(Exception):
+class TaskClosed(Refused):
     """The task was revoked or expired between reading it and storing the decision."""
 
     def __init__(self, reason: ReasonCode) -> None:
@@ -622,91 +612,8 @@ class TaskClosed(Exception):
         self.reason = reason
 
 
-class TooManyCalls(Exception):
+class TooManyCalls(Refused):
     """The task has reached the largest number of calls, or of calls that wait for a person."""
-
-
-class _Session:
-    """One connection, used by one operation at a time and replaced after any failure."""
-
-    def __init__(self, dsn: str) -> None:
-        self._dsn = dsn
-        self._conn: Connection | None = None
-        self._turn = asyncio.Lock()
-        self._given_up: set[asyncio.Task[Any]] = set()
-        self.errors = 0
-
-    async def run[T](self, operation: Callable[[Connection], Awaitable[T]]) -> T:
-        """Run an operation. It has ended after `STORE_TIMEOUT_SECONDS`, waiting included."""
-        deadline = asyncio.get_running_loop().time() + STORE_TIMEOUT_SECONDS
-        try:
-            async with asyncio.timeout_at(deadline):
-                await self._turn.acquire()
-            try:
-                return await self._finish(asyncio.create_task(self._work(operation)), deadline)
-            finally:
-                self._turn.release()
-        except (psycopg.Error, OSError, TimeoutError) as error:
-            self.errors += 1
-            raise StoreUnavailable(str(error) or type(error).__name__) from error
-
-    async def _finish[T](self, work: asyncio.Task[T], deadline: float) -> T:
-        """Wait for an operation, but not for its end after it was given up.
-
-        If the server does not answer at all, psycopg takes ten seconds to cancel an operation.
-        """
-        try:
-            await asyncio.wait({work}, timeout=deadline - asyncio.get_running_loop().time())
-        finally:
-            if not work.done():
-                self._given_up.add(work)
-                work.add_done_callback(self._forget)
-                work.cancel()
-        if work in self._given_up:
-            raise TimeoutError
-        return work.result()
-
-    def _forget(self, work: asyncio.Task[Any]) -> None:
-        self._given_up.discard(work)
-        if not work.cancelled():
-            work.exception()  # already reported as a timeout
-
-    async def _work[T](self, operation: Callable[[Connection], Awaitable[T]]) -> T:
-        conn, self._conn = self._conn, None
-        healthy = False
-        try:
-            if conn is None:
-                conn = await connect(self._dsn)
-            result = await operation(conn)
-            healthy = True
-            return result
-        except (TaskClosed, TooManyCalls):
-            healthy = True
-            raise
-        finally:
-            # A cancelled or failed operation leaves the connection in an unknown state.
-            if healthy and asyncio.current_task() not in self._given_up:
-                self._conn = conn
-            elif conn is not None:
-                await conn.close()
-
-    async def locked[T](self, operation: Callable[[Connection], Awaitable[T]]) -> T:
-        """Run one transaction that may write to the log."""
-
-        async def run(conn: Connection) -> T:
-            async with conn.transaction():
-                await conn.execute("SELECT pg_advisory_xact_lock(%s)", (_LOG_LOCK,))
-                return await operation(conn)
-
-        return await self.run(run)
-
-    async def close(self) -> None:
-        async with self._turn:
-            conn, self._conn = self._conn, None
-            if conn is not None:
-                await conn.close()
-        if self._given_up:
-            await asyncio.wait(self._given_up, timeout=STORE_TIMEOUT_SECONDS)
 
 
 def _held_row(row: DictRow) -> HeldRow:

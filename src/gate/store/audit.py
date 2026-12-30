@@ -9,7 +9,8 @@ from psycopg.rows import DictRow
 from gate.contracts import VERDICT_OF, ReasonCode, Verdict
 from gate.store.chain import GENESIS, answer_content, decision_content, entry_hash
 from gate.store.records import ForwardState
-from gate.store.store import LONGEST_HOLD, Connection, connect
+from gate.store.session import Connection, connect
+from gate.store.store import LONGEST_HOLD
 
 _OPTIONS = "-c timezone=UTC -c default_transaction_read_only=on"
 _ENTRIES = """

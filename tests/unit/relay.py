@@ -13,6 +13,8 @@ class Relay:
         self._answers.set()
         self._silent_from: bytes | None = None
         self.url = ""
+        self.asked = b""
+        """Everything that was sent to PostgreSQL."""
 
     def go_silent(self, at: bytes = b"") -> None:
         """Hold every answer back as soon as this text is sent to PostgreSQL, or now."""
@@ -29,6 +31,7 @@ class Relay:
 
         async def ask() -> None:
             while data := await reader.read(65536):
+                self.asked += data
                 if self._silent_from and self._silent_from in data:
                     self._silent_from = None
                     self._answers.clear()
