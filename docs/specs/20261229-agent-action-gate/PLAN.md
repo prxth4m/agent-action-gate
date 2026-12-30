@@ -34,8 +34,8 @@ Each one ends in something that runs, with a README and a changelog, so the work
 | T-14 | security_engineer | Audit against the threat table; run it at depth deep (tokens and permissions) | read-only | T-13 | AC-2, AC-7, AC-8, AC-21 | – | yes | – | done |
 | T-15 | reviewer | Independent review of the whole code diff in a fresh process, depth deep (T3), **before** the tests are opened | read-only | T-14 | AC-1, AC-3, AC-7, AC-10 | – | yes | – | done |
 | T-16 | ml_engineer | Open the final tests once; tables, intervals and failure examples | docs/results/ | T-15 | AC-10, AC-11, AC-12, AC-13 | – | no | S | done |
-| T-29 | sre_engineer | Prepare the model file with checksum for a release, let `make setup` fetch it, and run the demo from a clean clone. The owner publishes the release | configs/model-release.toml, scripts/model/ | T-16 | AC-15 | clean clone, wrong checksum | no | S | todo |
-| T-17 | docs_writer | README with results and limits; model card; changelog (M2) | README.md, CHANGELOG.md, docs/model-card.md | T-29 | AC-15 | every command is run | yes | S | todo |
+| T-29 | sre_engineer | Prepare the model file with checksum for a release, let `make setup` fetch it, and run the demo from a clean clone. The owner publishes the release | configs/model-release.toml, scripts/model/ | T-16 | AC-15 | clean clone, wrong checksum | no | S | needs_review |
+| T-17 | docs_writer | README with results and limits; model card; changelog (M2) | README.md, CHANGELOG.md, docs/model-card.md | T-29 | AC-15 | every command is run | yes | S | needs_review |
 | T-18 | reviewer | Check every number in the README and the tables against the result files | read-only | T-17 | AC-11, AC-12, AC-13 | – | yes | – | todo |
 | T-22 | sre_engineer | Compose with two gates, nginx, Prometheus and one Grafana dashboard | compose.yaml, ops/ | T-18 | AC-17 | config validation | no | S | todo |
 | T-23 | test_engineer | Acceptance tests with two gates; killing one gate under load | tests/acceptance/ | T-22 | AC-17, AC-18 | – | no | M | todo |

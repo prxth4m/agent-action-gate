@@ -151,6 +151,7 @@ AI agents that did not write the code audited and reviewed it many times. The se
 ## More
 
 - [Results](docs/results/README.md): all tables, and why targets were missed
+- [Model card](docs/model-card.md): what the model was trained on, its terms and weaknesses
 - [PRD](docs/specs/20261229-agent-action-gate/PRD.md): the problem, who has it, what exists already
 - [SPEC](docs/specs/20261229-agent-action-gate/SPEC.md) and [DESIGN](docs/specs/20261229-agent-action-gate/DESIGN.md): requirements, contracts, failure modes, threats
 - [docs/adr](docs/adr): the main decisions, one page each

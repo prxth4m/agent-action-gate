@@ -3,6 +3,7 @@
 setup: ## Install the gate and its development tools
 	uv sync --frozen
 	docker pull --quiet postgres:17-alpine
+	uv run --frozen python -m scripts.model.release fetch
 
 setup-train: ## Also install the training packages (about 5 GB unless cached)
 	uv sync --frozen --group train

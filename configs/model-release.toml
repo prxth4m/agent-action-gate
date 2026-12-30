@@ -1,0 +1,10 @@
+# The released model. `make setup` fetches it once `address` is set.
+# Made by scripts/model/release.py; only `address` is written by hand: the folder, over https, that
+# holds the files below, such as https://github.com/OWNER/REPOSITORY/releases/download/TAG
+address = ""
+version = "main-seed-0"
+
+[files]
+"model.onnx" = "627ae51f5f29aa1e4ad7d3f870d3962b70370fe95637d0720bc5b0c7cbfc737e"
+"tokenizer.json" = "9fd55248d51d33976b324fc11592e28071da7d41e0e9401dfb7082e30574b7b1"
+"model.json" = "378f1352491d5342d412af7894dab0357e46acce9a228b0c4603f23cafb3c028"

@@ -9,6 +9,7 @@
 - Repeatable data, training and evaluation: `gate data prepare`, `gate model compare` and `build`, `gate eval`, `gate replay`.
 - The final tests, opened once: **two of six targets met**. See [the results](docs/results/README.md).
 - `make demo MODEL=...`: the demo with the model.
+- The model can be released with checksums and a [model card](docs/model-card.md); `make setup` fetches it once it is published. It is not published yet.
 
 ### Milestone 1: a gate with fixed rules and human approval
 
