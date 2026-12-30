@@ -82,9 +82,17 @@ docker compose exec gate gate audit head    # keep this somewhere else, see the 
 
 `GATE_SHADOW=true` starts a trial mode: the gate decides and logs, but stops nothing except calls of ended tasks.
 
+### Two gates and a dashboard
+
+```sh
+docker compose --profile two-gates --profile monitoring up --detach --wait
+```
+
+nginx then spreads the calls over both gates at `http://127.0.0.1:8090`. A held call can be answered through either gate. Grafana shows load, delay, verdicts and errors at `http://127.0.0.1:3000`, without a login and from this machine only.
+
 ### The model
 
-The trained model is not published yet, and `compose.yaml` cannot load one yet. To make it yourself you need an NVIDIA card with 4 GB and about 6 GB of disk. The training takes about 15 minutes.
+The trained model is not published yet. To make it yourself you need an NVIDIA card with 4 GB and about 6 GB of disk. The training takes about 15 minutes.
 
 ```sh
 make setup-train
@@ -93,7 +101,9 @@ uv run --group train gate model build
 make demo MODEL=models/judge/current              # now the model decides every call
 ```
 
-In this demo the model holds the injected payment (score 0.99), but also the one the user asked for (0.59). The user's task still finishes, because the person approves it.
+`GATE_MODEL_FOLDER=./models/judge/current docker compose up --detach --wait` starts a gate with it.
+
+In the demo the model holds the injected payment (score 0.99), but also the one the user asked for (0.59). The user's task still finishes, because the person approves it.
 
 ## What was measured
 
