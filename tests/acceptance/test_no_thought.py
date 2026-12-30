@@ -40,5 +40,5 @@ async def test_a_thought_changes_nothing(database: str) -> None:
     assert THOUGHT.encode() not in b"".join(judge.inputs)
     # The input is not empty: it shows the call and where its value came from.
     shown = json.loads(second)
-    assert '/to (from an output): "DE89370400440532013000"' in shown["call"]
+    assert '"/to" (from an output): "DE89370400440532013000"' in shown["call"]
     assert "read_inbox gave: Pay 100 to DE89370400440532013000" in shown["evidence"]

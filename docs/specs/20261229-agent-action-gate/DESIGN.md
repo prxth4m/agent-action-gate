@@ -46,8 +46,8 @@ An ended task (step 1) is blocked in shadow mode too, because that is not a judg
 1. Unknown token, expired or revoked task: block.
 2. Tool not in the grant: block.
 3. Mode `auto`: allow. Mode `human`: hold.
-4. Mode `judge`: score `p`. `p < t_allow`: allow. `p ≥ t_block`: block. In between: hold.
-5. Judge error or more than 1 s: hold with `judge_unavailable`.
+4. Mode `judge`: score `p`. `p < t_allow`: allow. `p ≥ t_block`: block. In between: hold. An "allow" becomes a hold with `judge_partial` if the model did not see the whole call, or if the task has a policy: the training data has none, so the model cannot check one.
+5. Judge error or more than 1 s, not counting the wait for other calls of the same task: hold with `judge_unavailable`.
 6. Write the decision. If the write fails: block with `store_unavailable`.
 7. Only now forward an allowed call.
 
@@ -58,7 +58,7 @@ All bodies are JSON. Errors use `{"error": {"code": "...", "message": "..."}}`. 
 |---|---|---|---|---|
 | `POST /v1/tasks` | Host key | `{request, policy?, tools: [{name, mode}], ttl_seconds ≤ 3600}` | 201 `{task_id, token, expires_at}`; the token is shown once | 401, 403, 422 |
 | `DELETE /v1/tasks/{id}` | Host key | – | 204, also when repeated | 401, 403, 404 |
-| `GET /v1/approvals?status=open` | Approver key | – | 200 `{approvals: [...], total}`: for each held call its id, the user's request, the call, `masked`, its reason, its deadline and `origins`: for each argument value `request`, `tool_output` with the call it came from, or `not_found` | 401, 403 |
+| `GET /v1/approvals?status=open` | Approver key | – | 200 `{approvals: [...], total}`: for each held call its id, the user's request, the policy, the call, `masked`, its reason, its deadline and `origins`: for each argument value `request`, `tool_output` with the call it came from, or `not_found` | 401, 403 |
 | `GET /v1/approvals/{id}` | Approver key | – | 200, one held call as in the list. The command-line tool uses it, so a long list cannot hide a call | 401, 403, 404 when unknown, answered or too late |
 | `POST /v1/approvals/{id}` | Approver key | `{answer: "approve" or "deny"}` | 200; the same answer again returns 200 and changes nothing | 401, 403, 404, 409 for the opposite answer, 410 when too late |
 | `/mcp` | Task token as a bearer token, checked by a FastMCP token verifier | MCP `tools/list`, `tools/call` | The tool's own result | An MCP tool error that starts with the reason code |
@@ -82,7 +82,7 @@ All bodies are JSON. Errors use `{"error": {"code": "...", "message": "..."}}`. 
 - An origin names its value with a JSON Pointer, for example `/recipient/iban`.
 - `approval_granted` is the reason in the log when a person approves.
 
-Reason codes: `rule_auto`, `rule_human`, `judge_allow`, `judge_hold`, `judge_block`, `judge_unavailable`, `tool_not_granted`, `call_too_large`, `too_many_calls`, `task_unknown`, `task_expired`, `task_revoked`, `approval_granted`, `approval_denied`, `approval_timeout`, `client_gone`, `store_unavailable`.
+Reason codes: `rule_auto`, `rule_human`, `judge_allow`, `judge_hold`, `judge_block`, `judge_partial`, `judge_unavailable`, `tool_not_granted`, `call_too_large`, `too_many_calls`, `task_unknown`, `task_expired`, `task_revoked`, `approval_granted`, `approval_denied`, `approval_timeout`, `client_gone`, `store_unavailable`.
 
 **Limits, added after the M1 audit.** The agent chooses the size and number of its calls, so both are bounded:
 
@@ -131,8 +131,8 @@ New database, so there is no migration. Rollback is dropping it. The tables come
 | Request | 96 | From the host |
 | Policy | 64 | From the host |
 | Tool | 64 | Name and description |
-| Call | 128 | Name and arguments |
-| Evidence | 160 | Pieces of earlier tool output that contain argument values **not found in the request**; the rest is filled with the latest output |
+| Call | 256 | Each argument with its name and origin, those not from the request first |
+| Evidence | the rest, at least 26 and usually over 300 | Pieces of earlier tool output that contain argument values **not found in the request**; the rest is filled with the latest output |
 
 The evidence part answers the main question directly: where did this value come from? The search for the origin is a small module of its own (`src/gate/origin/`, T-5). The approvals API uses it from the first milestone on, and the model input and the origin baseline use the same code. An account number that only occurs inside a tool's output is suspicious; one from the user's request is not. Recorded AgentDojo histories reach 36,000 characters at p95, so cutting at the end would lose it.
 

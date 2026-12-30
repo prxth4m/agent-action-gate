@@ -48,8 +48,8 @@ _SESSION = (
 )
 
 _HELD: LiteralString = """
-    SELECT c.id, c.task_id, t.request, c.tool, c.args_json, c.masked_json, c.origins_json,
-           l.reason, a.deadline, count(*) OVER () AS total
+    SELECT c.id, c.task_id, t.request, t.policy, c.tool, c.args_json, c.masked_json,
+           c.origins_json, l.reason, a.deadline, count(*) OVER () AS total
     FROM approvals a JOIN calls c ON c.id = a.call_id JOIN tasks t ON t.id = c.task_id
     JOIN log l ON l.seq = a.decision_seq
     WHERE a.answer IS NULL AND a.deadline > clock_timestamp()"""
@@ -194,13 +194,18 @@ class Store:
     # --- calls and decisions ---------------------------------------------------------------
 
     async def history(self, task_id: UUID) -> list[PastCall]:
-        """The latest calls of a task, oldest first."""
+        """The latest calls of a task that have a result, oldest first.
+
+        Calls without one tell nothing, and an agent could make so many of them that the outputs
+        it has read would no longer be among the latest.
+        """
 
         async def run(conn: Connection) -> list[PastCall]:
             cursor = await conn.execute(
                 "SELECT id, seq, tool, result_excerpt, CASE WHEN sum(octet_length(args_json))"
                 " OVER (ORDER BY seq DESC) <= %s THEN args_json END AS args_json"
-                " FROM calls WHERE task_id = %s ORDER BY seq DESC LIMIT %s",
+                " FROM calls WHERE task_id = %s AND result_excerpt IS NOT NULL"
+                " ORDER BY seq DESC LIMIT %s",
                 (HISTORY_ARGUMENT_BYTES, task_id, HISTORY_CALLS),
             )
             return [
@@ -667,6 +672,7 @@ def _held_row(row: DictRow) -> HeldRow:
         row["id"],
         row["task_id"],
         row["request"],
+        row["policy"],
         row["tool"],
         json.loads(row["args_json"]),
         tuple(json.loads(row["masked_json"])),

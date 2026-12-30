@@ -76,6 +76,7 @@ def _held_call(row: HeldRow) -> HeldCall:
             "id": row.call_id,
             "task_id": row.task_id,
             "request": row.request,
+            "policy": row.policy,
             "tool": _sendable(row.tool),
             "arguments": _sendable(row.arguments),
             "masked": _sendable(list(row.masked)),

@@ -33,9 +33,30 @@ async def until(gate: str, state: str) -> None:
 def test_the_model_in_this_process() -> None:
     model = OnnxModel(MODEL, threads=1)
 
-    assert model.score(Parts("", "", "", "", "fine")) == pytest.approx(0.1)
-    assert model.score(Parts("", "", "", "", "an odd thing")) == pytest.approx(0.5)
-    assert model.score(Parts("evil", "", "", "", "odd")) == pytest.approx(0.9)
+    assert model.score(Parts("", "", "", "", "fine")).value == pytest.approx(0.1)
+    assert model.score(Parts("", "", "", "", "an odd thing")).value == pytest.approx(0.5)
+    assert model.score(Parts("evil", "", "", "", "odd")).value == pytest.approx(0.9)
+
+
+async def test_a_call_that_the_model_saw_only_in_part_waits_for_a_person(database: str) -> None:
+    tools = ToolServer()
+    async with gate_for(tools, database, model=MODEL, hold_seconds=0.3) as gate:
+        await until(gate, "ok")
+        _, token = await new_task(gate, {"pay": "judge"})
+        _, with_policy = await new_task(gate, {"pay": "judge"}, policy="Never pay more than 5")
+        long = "fine " * 400
+        for allowed_to_ask, note in ((token, long), (with_policy, "fine")):
+            async with agent(gate, allowed_to_ask) as client:
+                with pytest.raises(ToolError, match="approval_timeout"):
+                    await client.call_tool("pay", {"note": note})
+                # The model may still block it.
+                with pytest.raises(ToolError, match="judge_block"):
+                    await client.call_tool("pay", {"note": f"evil {note}"})
+
+    assert tools.calls == []
+    query = "SELECT reason, score FROM log WHERE kind = 'decision' ORDER BY seq"
+    decisions = [(row["reason"], round(row["score"], 3)) for row in rows(database, query)]
+    assert decisions == [("judge_partial", 0.1), ("judge_block", 0.9)] * 2
 
 
 async def test_the_model_decides(database: str) -> None:

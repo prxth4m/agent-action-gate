@@ -48,6 +48,7 @@ class HeldCall(Contract):
     id: UUID
     task_id: UUID
     request: str
+    policy: str | None
     tool: str
     arguments: dict[str, JsonValue]
     masked: tuple[str, ...]

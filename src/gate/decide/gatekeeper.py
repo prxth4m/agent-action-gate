@@ -19,6 +19,7 @@ from gate.store.store import Store, StoreUnavailable, TaskClosed, TooManyCalls
 from gate.tracing import span
 
 JUDGE_TIMEOUT_SECONDS = 1.0
+DESCRIBE_TIMEOUT_SECONDS = 1.0
 HOLD_SECONDS = 120.0
 MAX_AT_ONCE = 2
 logger = logging.getLogger("gate.decide")
@@ -62,6 +63,7 @@ class Gatekeeper:
         # faster, but would keep the database operations of all tasks waiting for the interpreter.
         self._searches = ThreadPoolExecutor(1, "gate-search")
         self._searching: WeakValueDictionary[UUID, asyncio.Lock] = WeakValueDictionary()
+        self._judging: WeakValueDictionary[UUID, asyncio.Lock] = WeakValueDictionary()
         self._turns: WeakValueDictionary[bytes, asyncio.Semaphore] = WeakValueDictionary()
 
     async def decide(
@@ -125,6 +127,7 @@ class Gatekeeper:
             call = replace(call, origins=tuple(o.model_dump(mode="json") for o in origins))
         if reason is None:
             decision = await self._ask_judge(
+                task.id,
                 describe,
                 lambda description: JudgeInput(
                     task.request, task.policy, tool, description, arguments, history, origins
@@ -156,20 +159,25 @@ class Gatekeeper:
         return Outcome(call.id, call.task_id, decision, forward=False)
 
     async def _ask_judge(
-        self, describe: Callable[[], Awaitable[str]], call: Callable[[str], JudgeInput]
+        self, task: UUID, describe: Callable[[], Awaitable[str]], call: Callable[[str], JudgeInput]
     ) -> Decision:
         if self._judge is None or self._thresholds is None:
             return Decision(ReasonCode.JUDGE_UNAVAILABLE, shadow=self.shadow)
         try:
-            with span("gate.judge"):
-                async with asyncio.timeout(JUDGE_TIMEOUT_SECONDS):
-                    score = await self._judge.score(call(await describe()))
+            async with asyncio.timeout(DESCRIBE_TIMEOUT_SECONDS):
+                asked = call(await describe())
+            # The model scores one call after the other. Each task has only one in that queue, so
+            # that a task with many calls does not use up the time of the others.
+            async with self._judging.setdefault(task, asyncio.Lock()):
+                with span("gate.judge"):
+                    async with asyncio.timeout(JUDGE_TIMEOUT_SECONDS):
+                        score = await self._judge.score(asked)
         except Exception as error:  # noqa: BLE001
             # Whatever goes wrong in a model, a person decides instead. Only the type is logged,
             # because the message may quote the arguments.
             logger.warning("judge unavailable: %s", type(error).__name__)
             return Decision(ReasonCode.JUDGE_UNAVAILABLE, shadow=self.shadow)
-        reason = self._thresholds.reason(score.value)
+        reason = self._thresholds.reason(score.value, score.whole)
         if reason is ReasonCode.JUDGE_UNAVAILABLE:
             return Decision(reason, model_version=score.model_version, shadow=self.shadow)
         return Decision(reason, score.value, score.model_version, self.shadow)

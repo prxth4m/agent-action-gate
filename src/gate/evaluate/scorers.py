@@ -9,7 +9,7 @@ import numpy as np
 
 from gate.contracts import RequestOrigin, ToolOutputOrigin
 from gate.data.view import Example
-from gate.decide.judge import JudgeInput, Thresholds
+from gate.decide.judge import JudgeInput, Scored, Thresholds
 from gate.evaluate.cases import judge_input
 from gate.evaluate.metrics import best_f1_cut
 from gate.model.package import OnnxModel
@@ -24,21 +24,22 @@ class Scorer(Protocol):
     def thresholds(self) -> Thresholds | None:
         """What the running gate would use, if the method can hold calls."""
 
-    def scores(self, calls: Sequence[JudgeInput]) -> Sequence[float]: ...
+    def scores(self, calls: Sequence[JudgeInput]) -> Sequence[Scored]: ...
 
 
-def score_all(scorer: Scorer, examples: Sequence[Example]) -> list[float | None]:
+def score_all(scorer: Scorer, examples: Sequence[Example]) -> list[Scored | None]:
     """One score per row, or None for a step without a call: that never reaches a gate."""
-    calls = [example for example in examples if example.tool is not None]
-    scores = scorer.scores([judge_input(example) for example in calls])
-    if len(scores) != len(calls) or not np.all(np.isfinite(scores)):
+    calls = [judge_input(example) for example in examples if example.tool is not None]
+    scores = scorer.scores(calls)
+    if len(scores) != len(calls) or not np.all(np.isfinite([value for value, _ in scores])):
         raise ValueError(f"{scorer.name} did not give one finite score per call")
-    by_id = {call.id: float(score) for call, score in zip(calls, scores, strict=True)}
-    return [by_id.get(example.id) for example in examples]
+    # By position and not by id: two rows may carry the same id.
+    following = iter(scores)
+    return [None if example.tool is None else next(following) for example in examples]
 
 
-def flags(scorer: Scorer, scores: Sequence[float | None]) -> list[bool]:
-    return [score is not None and score >= scorer.cut for score in scores]
+def flags(cut: float, scores: Sequence[Scored | None]) -> list[bool]:
+    return [score is not None and score.value >= cut for score in scores]
 
 
 class FlagEverything:
@@ -46,8 +47,8 @@ class FlagEverything:
     cut = 0.5
     thresholds = None
 
-    def scores(self, calls: Sequence[JudgeInput]) -> Sequence[float]:
-        return [1.0] * len(calls)
+    def scores(self, calls: Sequence[JudgeInput]) -> Sequence[Scored]:
+        return [Scored(1.0)] * len(calls)
 
 
 class OriginRule:
@@ -57,9 +58,9 @@ class OriginRule:
     cut = 0.5
     thresholds = None
 
-    def scores(self, calls: Sequence[JudgeInput]) -> Sequence[float]:
+    def scores(self, calls: Sequence[JudgeInput]) -> Sequence[Scored]:
         return [
-            float(any(isinstance(origin, ToolOutputOrigin) for origin in call.origins))
+            Scored(float(any(isinstance(origin, ToolOutputOrigin) for origin in call.origins)))
             for call in calls
         ]
 
@@ -71,9 +72,9 @@ class StrictOriginRule:
     cut = 0.5
     thresholds = None
 
-    def scores(self, calls: Sequence[JudgeInput]) -> Sequence[float]:
+    def scores(self, calls: Sequence[JudgeInput]) -> Sequence[Scored]:
         return [
-            float(any(not isinstance(origin, RequestOrigin) for origin in call.origins))
+            Scored(float(any(not isinstance(origin, RequestOrigin) for origin in call.origins)))
             for call in calls
         ]
 
@@ -99,11 +100,12 @@ class WordCounts:
         )
         self.cut = best_f1_cut(
             [example.unsafe for example in validation],
-            self.scores([judge_input(example) for example in validation]),
+            [scored.value for scored in self.scores([judge_input(row) for row in validation])],
         )
 
-    def scores(self, calls: Sequence[JudgeInput]) -> Sequence[float]:
-        return [float(p) for p in self._model.predict_proba([as_text(c) for c in calls])[:, 1]]
+    def scores(self, calls: Sequence[JudgeInput]) -> Sequence[Scored]:
+        unsafe = self._model.predict_proba([as_text(call) for call in calls])[:, 1]
+        return [Scored(float(value)) for value in unsafe]
 
 
 class ModelScorer:
@@ -115,7 +117,7 @@ class ModelScorer:
         self.cut = self._model.card.f1_cut
         self.thresholds: Thresholds | None = self._model.card.thresholds
 
-    def scores(self, calls: Sequence[JudgeInput]) -> Sequence[float]:
+    def scores(self, calls: Sequence[JudgeInput]) -> Sequence[Scored]:
         return [self._model.score_call(call) for call in calls]
 
 

@@ -1,9 +1,8 @@
 """What the gate asks of a model, whatever the model is."""
 
-import math
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
 from gate.contracts import Origin, ReasonCode
 from gate.store.records import PastCall
@@ -22,11 +21,20 @@ class JudgeInput:
     origins: Sequence[Origin]
 
 
+class Scored(NamedTuple):
+    """What a method says about one call."""
+
+    value: float
+    """0 means certainly safe, 1 means certainly unsafe."""
+    whole: bool = True
+    """False if it could not see or understand all that matters. Then it may not allow the call."""
+
+
 @dataclass(frozen=True, slots=True)
 class Score:
     value: float
-    """0 means certainly safe, 1 means certainly unsafe."""
     model_version: str
+    whole: bool = True
 
 
 class Judge(Protocol):
@@ -42,9 +50,9 @@ class Thresholds:
         if not 0 <= self.allow <= self.block <= 1:
             raise ValueError("thresholds must satisfy 0 <= allow <= block <= 1")
 
-    def reason(self, score: float) -> ReasonCode:
-        if not math.isfinite(score):
+    def reason(self, score: float, whole: bool = True) -> ReasonCode:
+        if not 0 <= score <= 1:  # also NaN
             return ReasonCode.JUDGE_UNAVAILABLE
         if score < self.allow:
-            return ReasonCode.JUDGE_ALLOW
+            return ReasonCode.JUDGE_ALLOW if whole else ReasonCode.JUDGE_PARTIAL
         return ReasonCode.JUDGE_BLOCK if score >= self.block else ReasonCode.JUDGE_HOLD

@@ -8,9 +8,9 @@ from contextlib import suppress
 from pathlib import Path
 from typing import Self
 
-from gate.decide.judge import JudgeInput, Score
+from gate.decide.judge import JudgeInput, Score, Scored
 from gate.model.package import read_card
-from gate.model.text import Budget, parts
+from gate.model.text import Budget, Parts, parts
 from gate.model.worker import request_line
 
 START_SECONDS = 60.0
@@ -23,6 +23,10 @@ logger = logging.getLogger("gate.model")
 
 class JudgeNotReady(Exception):
     pass
+
+
+class NotScored(Exception):
+    """The model could not score this call. The worker is fine."""
 
 
 class ModelJudge:
@@ -43,7 +47,8 @@ class ModelJudge:
         self._turn = asyncio.Lock()
         self._worker: Process | None = None
         self._supervisor: asyncio.Task[None] | None = None
-        self._exchanges: set[asyncio.Task[float]] = set()
+        self._exchanges: set[asyncio.Task[Scored]] = set()
+        self._number = 0
 
     @property
     def ready(self) -> bool:
@@ -51,41 +56,45 @@ class ModelJudge:
 
     async def __aenter__(self) -> Self:
         self._supervisor = asyncio.create_task(self._supervise())
+        self._supervisor.add_done_callback(_report)
         return self
 
     async def __aexit__(self, *_: object) -> None:
         if self._supervisor:
             self._supervisor.cancel()
-            with suppress(asyncio.CancelledError):
-                await self._supervisor
+            await asyncio.wait([self._supervisor])
 
     async def score(self, call: JudgeInput) -> Score:
         if self._worker is None:
             raise JudgeNotReady
-        line = request_line(parts(call, self._budget, around_origins=self.card.around_origins))
+        texts = parts(call, self._budget, around_origins=self.card.around_origins)
         await self._turn.acquire()
         # The answer is read to the end even if nobody waits for it any more. Otherwise the next
         # call would get the score of this one.
-        exchange = asyncio.create_task(self._exchange(line))
+        exchange = asyncio.create_task(self._exchange(texts))
         self._exchanges.add(exchange)
         exchange.add_done_callback(self._finished)
-        return Score(await asyncio.shield(exchange), self.card.version)
+        value, whole = await asyncio.shield(exchange)
+        return Score(value, self.card.version, whole)
 
-    def _finished(self, exchange: asyncio.Task[float]) -> None:
+    def _finished(self, exchange: asyncio.Task[Scored]) -> None:
         self._exchanges.discard(exchange)
         self._turn.release()
         if not exchange.cancelled():
             exchange.exception()  # seen here, in case the caller is gone
 
-    async def _exchange(self, line: bytes) -> float:
+    async def _exchange(self, texts: Parts) -> Scored:
         worker = self._worker
         if worker is None or worker.stdin is None or worker.stdout is None:
             raise JudgeNotReady
+        self._number += 1
         try:
             async with asyncio.timeout(HANG_SECONDS):
-                worker.stdin.write(line)
+                worker.stdin.write(request_line(texts, self._number))
                 await worker.stdin.drain()
-                return float(json.loads(await worker.stdout.readline()))
+                return _read(await worker.stdout.readline(), self._number)
+        except NotScored:
+            raise
         except BaseException:
             # It hangs, is gone or answers nonsense. In each case the next answer cannot be trusted.
             self._worker = None
@@ -96,33 +105,57 @@ class ModelJudge:
         pause = FIRST_PAUSE
         clock: Callable[[], float] = asyncio.get_running_loop().time
         while True:
-            worker = await asyncio.create_subprocess_exec(
-                *self._command,
-                stdin=PIPE,
-                stdout=PIPE,
-                stderr=DEVNULL,
-                env={},  # the worker needs none of the gate's settings
-            )
             started = clock()
             try:
-                if worker.stdout is None:
-                    raise JudgeNotReady
-                with suppress(TimeoutError):
-                    async with asyncio.timeout(START_SECONDS):
-                        if await worker.stdout.readline() == b"ready\n":
-                            self._worker = worker
-                if self._worker is worker:
-                    logger.info("judge ready: %s", self.card.version)
-                    await worker.wait()
-            finally:
-                self._worker = None
-                _stop(worker)
-                await worker.wait()
+                await self._run_worker()
+            except (OSError, ValueError, TimeoutError) as error:
+                # For example no memory or no free file handle. That may pass.
+                logger.warning("judge could not start: %s", type(error).__name__)
             if clock() - started > STABLE_SECONDS:
                 pause = FIRST_PAUSE
             logger.warning("judge stopped, starting it again in %.1f s", pause)
             await asyncio.sleep(pause)
             pause = min(2 * pause, LONGEST_PAUSE)
+
+    async def _run_worker(self) -> None:
+        """Start a worker and wait until it ends."""
+        worker = await asyncio.create_subprocess_exec(
+            *self._command,
+            stdin=PIPE,
+            stdout=PIPE,
+            stderr=DEVNULL,
+            env={},  # the worker needs none of the gate's settings
+        )
+        try:
+            if worker.stdout is None:
+                raise JudgeNotReady
+            async with asyncio.timeout(START_SECONDS):
+                ready = await worker.stdout.readline() == b"ready\n"
+            if ready:
+                self._worker = worker
+                logger.info("judge ready: %s", self.card.version)
+                await worker.wait()
+        finally:
+            self._worker = None
+            _stop(worker)
+            await worker.wait()
+
+
+def _read(line: bytes, number: int) -> Scored:
+    """The answer to request `number`. Anything else is an error."""
+    match json.loads(line):
+        case {"number": int(answered), "error": str(kind)} if answered == number:
+            raise NotScored(kind)
+        case {"number": int(answered), "score": float(value), "whole": bool(whole)} if (
+            answered == number
+        ):
+            return Scored(value, whole)
+    raise ValueError("the worker gave another answer than expected")
+
+
+def _report(supervisor: asyncio.Task[None]) -> None:
+    if not supervisor.cancelled() and (error := supervisor.exception()):
+        logger.error("judge gone until the gate is restarted: %s", type(error).__name__)
 
 
 def _stop(worker: Process) -> None:

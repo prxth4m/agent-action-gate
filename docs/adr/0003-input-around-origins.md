@@ -6,7 +6,7 @@
 The model has to answer within 200 ms (p95) on a laptop CPU. An untrained encoder of the planned size took 100 ms at 512 tokens. Recorded AgentDojo histories reach 36,000 characters at p95, so cutting them at the end would lose the evidence.
 
 ## Decision
-The input has five parts with fixed token budgets: request 96, policy 64, tool 64, call 128, evidence 160. The evidence is made of the pieces of earlier tool output that contain argument values not found in the request.
+The input has five parts with fixed token budgets: request 96, policy 64, tool 64, call 256, evidence whatever is left of 512. The evidence is made of the pieces of earlier tool output that contain argument values not found in the request.
 
 ## Alternatives considered
 | Alternative | Why not |
@@ -16,6 +16,7 @@ The input has five parts with fixed token budgets: request 96, policy 64, tool 6
 
 ## Consequences
 - Positive: the model, the origin baseline and the approver all use the same search for origins.
+- If part of the call does not fit, the model may block or hold it but never allow it. An agent could otherwise hide a value in the part that is cut out (audit T-14). With 128 tokens for the call this would have held 12 % of the validation calls, with 256 it is under 2 %.
 - Negative: a value that the agent changed, for example by formatting a number differently, may not be found.
 - Risk: the important facts may not fit (A-2). T-9 checks this on validation.
 

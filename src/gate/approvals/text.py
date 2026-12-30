@@ -5,13 +5,12 @@ lines starts with a bar, also where a long line is broken, so it cannot imitate 
 """
 
 import json
-from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any
 
 from gate.contracts import HeldCall, Origin, RequestOrigin, ToolOutputOrigin, UnknownOrigin
 from gate.display import by_cells, visible
-from gate.origin.pointer import child
+from gate.origin.pointer import shown as shown_values
 
 VALUE_LIMIT = 2000
 NAME_LIMIT = 100
@@ -34,12 +33,13 @@ def details(call: HeldCall, now: datetime, *, width: int, full: bool = False) ->
         f"  Held because: {call.reason}",
         "  The user asked for:",
         *block(call.request),
+        *(["  The policy of the task:", *block(call.policy)] if call.policy else []),
         "  The agent wants to call the tool:",
         *block(call.tool),
         "  With these arguments:" if call.arguments else "  Without arguments.",
     ]
     origins = {origin.path: origin for origin in call.origins}
-    for number, (path, value) in enumerate(_values(call.arguments), 1):
+    for number, (path, value) in enumerate(shown_values(call.arguments), 1):
         source = f"This value is {_source(origins.get(path))}"
         if path in call.masked:
             inside = [o for at, o in origins.items() if at == path or at.startswith(path + "/")]
@@ -49,16 +49,6 @@ def details(call: HeldCall, now: datetime, *, width: int, full: bool = False) ->
         shown = f"{visible(path, limit)} = {_literal(value, limit)}"
         lines += [f"  {number}. {source}", *_barred(shown, width)]
     return "\n".join(lines)
-
-
-def _values(value: Any, path: str = "") -> Iterator[tuple[str, Any]]:
-    """Like `leaves`, but an empty list or object is shown too, because it is sent as well."""
-    if isinstance(value, dict | list) and value:
-        items = value.items() if isinstance(value, dict) else enumerate(value)
-        for step, item in items:
-            yield from _values(item, child(path, step))
-    elif path:
-        yield path, value
 
 
 def _literal(value: Any, limit: int | None) -> str:

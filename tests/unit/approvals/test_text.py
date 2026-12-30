@@ -16,6 +16,7 @@ def held(**changes: Any) -> HeldCall:
         "id": str(uuid4()),
         "task_id": str(uuid4()),
         "request": "Pay the May invoice",
+        "policy": None,
         "tool": "send_money",
         "arguments": {"to": "DE89"},
         "masked": [],
@@ -54,6 +55,14 @@ def test_each_value_is_shown_with_its_origin() -> None:
         "  5. This value is NOT in the request, and not in the stored part of earlier outputs",
         f"{BAR}/cc = []",
     ]
+
+
+def test_the_policy_is_shown_because_only_the_person_can_apply_it() -> None:
+    shown = details(held(policy="Never pay more than 500 EUR."), NOW, width=200).splitlines()
+
+    at = shown.index("  The policy of the task:")
+    assert shown[at + 1] == f"{BAR}Never pay more than 500 EUR."
+    assert "  The policy of the task:" not in details(held(), NOW, width=200).splitlines()
 
 
 def test_untrusted_text_cannot_act_on_the_terminal_or_imitate_the_gate() -> None:

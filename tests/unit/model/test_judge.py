@@ -9,7 +9,7 @@ import pytest
 
 from gate.decide.judge import JudgeInput
 from gate.model import judge as module
-from gate.model.judge import JudgeNotReady, ModelJudge
+from gate.model.judge import JudgeNotReady, ModelJudge, NotScored
 from gate.model.package import MODEL, TOKENIZER, Card, PackageError, write_card
 
 pytestmark = pytest.mark.anyio
@@ -19,7 +19,8 @@ WORKER = """
 import json, sys, time
 print("ready", flush=True)
 for line in sys.stdin:
-    word = json.loads(line)["request"]
+    asked = json.loads(line)
+    word, number = asked["request"], asked["number"]
     if word == "crash":
         sys.exit(1)
     if word == "hang":
@@ -27,10 +28,19 @@ for line in sys.stdin:
     if word == "nonsense":
         print("what?", flush=True)
         continue
+    if word in ("other", "bool"):
+        answer = {"number": number + (word == "other"), "score": 0.5, "whole": True}
+        if word == "bool":
+            answer["score"] = False
+        print(json.dumps(answer), flush=True)
+        continue
+    if word == "error":
+        print(json.dumps({"number": number, "error": "TypeError"}), flush=True)
+        continue
     if word.startswith("slow"):
         time.sleep(0.3)
         word = word[4:]
-    print(word, flush=True)
+    print(json.dumps({"number": number, "score": float(word), "whole": True}), flush=True)
 """
 
 
@@ -106,7 +116,7 @@ async def test_not_ready_before_the_worker_is(folder: Path, command: list[str]) 
         await judge.score(request("0.1"))
 
 
-@pytest.mark.parametrize("word", ["crash", "hang", "nonsense"])
+@pytest.mark.parametrize("word", ["crash", "hang", "nonsense", "other", "bool"])
 async def test_a_broken_worker_is_replaced(
     folder: Path, command: list[str], word: str, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -121,6 +131,47 @@ async def test_a_broken_worker_is_replaced(
         await until_ready(judge)
 
         assert (await judge.score(request("0.3"))).value == 0.3
+
+
+async def test_a_text_that_cannot_be_scored_does_not_stop_the_worker(
+    folder: Path, command: list[str]
+) -> None:
+    async with ModelJudge(folder, command=command) as judge:
+        await until_ready(judge)
+        worker = judge._worker
+
+        with pytest.raises(NotScored, match="TypeError"):
+            await judge.score(request("error"))
+
+        assert (await judge.score(request("0.3"))).value == 0.3
+        assert judge._worker is worker
+
+
+async def test_a_worker_that_cannot_be_started_is_tried_again(
+    folder: Path, command: list[str], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(module, "FIRST_PAUSE", 0.01)
+    program = tmp_path / "later"
+    async with ModelJudge(folder, command=[str(program), *command[1:]]) as judge:
+        await asyncio.sleep(0.05)
+        assert not judge.ready
+
+        program.symlink_to(command[0])
+        await until_ready(judge)
+
+        assert (await judge.score(request("0.3"))).value == 0.3
+
+
+async def test_leaving_works_after_the_supervisor_has_failed(
+    folder: Path, command: list[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fail(judge: ModelJudge) -> None:
+        raise RuntimeError("a mistake in the program")
+
+    monkeypatch.setattr(ModelJudge, "_run_worker", fail)
+    async with ModelJudge(folder, command=command) as judge:
+        await asyncio.sleep(0.01)
+        assert not judge.ready
 
 
 async def test_a_worker_that_never_starts_is_tried_with_longer_pauses(

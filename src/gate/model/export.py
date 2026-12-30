@@ -13,6 +13,7 @@ import numpy as np
 import torch
 from torch import Tensor, nn
 
+from gate.contracts import ReasonCode
 from gate.data.fetch import sha256
 from gate.data.view import Example
 from gate.decide.judge import Thresholds
@@ -120,12 +121,16 @@ def export(
     (full if chosen == "small" else small).unlink()
     card = _card(target, variant, version, zones, found[chosen].cut)
     write_card(target, card)
+    reasons = [zones.reason(score, row.whole) for score, row in zip(scores, data, strict=True)]
     return {
         "chosen": chosen,
+        "files": card.files,
         **{name: measured.to_json() for name, measured in found.items()},
         "allow": zones.allow,
         "block": zones.block,
-        "held_on_validation": sum(zones.allow <= score < zones.block for score in scores),
+        "rows": len(data),
+        "held_on_validation": reasons.count(ReasonCode.JUDGE_HOLD),
+        "held_because_not_seen_whole": reasons.count(ReasonCode.JUDGE_PARTIAL),
         "log_loss": _log_loss(unsafe, scores),
     }
 

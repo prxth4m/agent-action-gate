@@ -73,6 +73,7 @@ class HeldRow:
     call_id: UUID
     task_id: UUID
     request: str
+    policy: str | None
     tool: str
     arguments: dict[str, Any]
     masked: tuple[str, ...]

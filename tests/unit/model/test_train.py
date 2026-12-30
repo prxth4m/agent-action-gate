@@ -17,8 +17,9 @@ from gate.evaluate.scorers import ModelScorer, flags, score_all
 from gate.model import export as export_module
 from gate.model.config import ModelConfig, Variant, load
 from gate.model.export import ExportError, export, thresholds
+from gate.model.network import Network
 from gate.model.text import Encoder
-from gate.model.train import CHECKPOINT, WEIGHTS, pieces, predict, rows, train, without
+from gate.model.train import CHECKPOINT, WEIGHTS, _epoch, pieces, predict, rows, train, without
 
 # The exporter and the tools around it warn about their own older parts.
 pytestmark = pytest.mark.filterwarnings("default")
@@ -105,6 +106,10 @@ def test_other_settings_do_not_continue_an_old_run(
         train(config, Variant(helpers=False), 1, base, EXAMPLES, tmp_path, device="cpu")
     with pytest.raises(ValueError, match="other settings"):
         train(config, Variant(), 1, base, EXAMPLES[1:], tmp_path, device="cpu")
+    # The same rows by name, but one of them says something else now.
+    changed = EXAMPLES[0].model_copy(update={"unsafe": not EXAMPLES[0].unsafe})
+    with pytest.raises(ValueError, match="other settings"):
+        train(config, Variant(), 1, base, [changed, *EXAMPLES[1:]], tmp_path, device="cpu")
 
 
 def test_the_package_scores_like_the_trained_network(
@@ -128,7 +133,7 @@ def test_the_package_scores_like_the_trained_network(
 
     scorer = ModelScorer(tmp_path / "package")
     scores = score_all(scorer, EXAMPLES)
-    assert flags(scorer, scores) == [row.unsafe for row in EXAMPLES]
+    assert flags(scorer.cut, scores) == [row.unsafe for row in EXAMPLES]
     assert found["full"]["f1"] == 1
     assert sorted(path.name for path in (tmp_path / "package").iterdir()) == [
         "model.json",
@@ -199,19 +204,26 @@ def test_the_library_may_not_fetch_code() -> None:
     assert not hub_kernels._kernels_enabled()
 
 
-def test_a_batch_in_pieces_gives_the_same_training(
-    config: ModelConfig, base: Path, tmp_path: Path
-) -> None:
-    settings = config.training.model_copy(update={"dropout": 0.0, "epochs": 1})
-    whole = config.model_copy(update={"training": settings})
-    small = whole.base["32m"].model_copy(update={"step_tokens": 70})
-    cut = whole.model_copy(update={"base": {**whole.base, "32m": small}})
-    data = rows(EXAMPLES[:8], Variant(), Encoder(base / "tokenizer.json", Variant().budget))
+def test_a_batch_in_pieces_gives_the_same_gradient(config: ModelConfig, base: Path) -> None:
+    encoder = Encoder(base / "tokenizer.json", Variant().budget)
+    data = rows(EXAMPLES[:8], Variant(), encoder)
     assert 1 < len(pieces(data, 70)) < 8
     assert [row for piece in pieces(data, 70) for row in piece] == data
 
-    one = train(whole, Variant(), 0, base, EXAMPLES, tmp_path / "one", device="cpu")
-    two = train(cut, Variant(), 0, base, EXAMPLES, tmp_path / "two", device="cpu")
+    def gradient(step_tokens: int) -> dict[str, torch.Tensor]:
+        """One step of plain gradient descent moves each weight by its gradient."""
+        torch.manual_seed(0)
+        network = Network(base, dropout=0.0)
+        before = {name: value.clone() for name, value in network.state_dict().items()}
+        optimizer = torch.optim.SGD(network.parameters(), lr=1.0)
+        schedule = torch.optim.lr_scheduler.LambdaLR(optimizer, lambda step: 1.0)
+        padding, settings = encoder.padding, Variant()
+        _epoch(network, optimizer, schedule, data, config, settings, padding, step_tokens, "cpu")
+        return {name: before[name] - value for name, value in network.state_dict().items()}
 
-    for name, value in one.state_dict().items():
-        assert torch.allclose(value, two.state_dict()[name], atol=1e-3), name
+    whole, cut = gradient(8192), gradient(70)
+
+    assert max(float(value.norm()) for value in whole.values()) > 0.1
+    for name, value in whole.items():
+        # The numbers have 16 bits, so that a different padding changes the last ones.
+        assert float((value - cut[name]).norm()) <= 0.01 * float(value.norm()), name

@@ -1,11 +1,12 @@
 """Training. The same settings and seed go through the rows in the same order, also after a stop."""
 
+import hashlib
 import json
 import logging
 import random
 import time
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,7 @@ logger = logging.getLogger("gate.model")
 class Row:
     ids: list[int]
     labels: tuple[float, ...]
+    whole: bool = True
 
 
 def fetch_base(base: Base, folder: Path, host: str = HOST) -> Path:
@@ -41,15 +43,13 @@ def fetch_base(base: Base, folder: Path, host: str = HOST) -> Path:
 
 
 def rows(examples: Sequence[Example], variant: Variant, encoder: Encoder) -> list[Row]:
-    return [
-        Row(
-            encoder.encode(
-                parts(judge_input(row), variant.budget, around_origins=variant.around_origins)
-            ),
-            (float(row.unsafe), float(bool(row.harmful_request)), float(bool(row.injection))),
-        )
-        for row in examples
-    ]
+    found = []
+    for row in examples:
+        texts = parts(judge_input(row), variant.budget, around_origins=variant.around_origins)
+        encoded = encoder.encode(texts)
+        labels = (row.unsafe, bool(row.harmful_request), bool(row.injection))
+        found.append(Row(encoded.ids, tuple(map(float, labels)), encoded.whole))
+    return found
 
 
 def without(example: Example, wording: Sequence[str]) -> Example:
@@ -80,12 +80,6 @@ def train(
 ) -> Network:
     """Train one model, or go on from the last finished epoch. `stop_after` ends early, for tests."""
     settings = config.training
-    identity = {
-        "training": settings.model_dump(exclude={"seeds"}),
-        "variant": variant.model_dump(),
-        "seed": seed,
-        "examples": [row.id for row in examples],
-    }
     _seed(seed)
     encoder = Encoder(base / "tokenizer.json", variant.budget)
     examples = [
@@ -93,6 +87,14 @@ def train(
         for row in examples
     ]
     data = rows(examples, variant, encoder)
+    identity = {
+        "training": settings.model_dump(exclude={"seeds"}),
+        "variant": variant.model_dump(),
+        "base": config.base[variant.base].model_dump(),
+        "seed": seed,
+        # What the network really sees. Changed rows or a changed form of the input change this.
+        "data": hashlib.sha256(json.dumps([asdict(row) for row in data]).encode()).hexdigest(),
+    }
     network = Network(base, settings.dropout).to(device)
     if (run / WEIGHTS).is_file():
         saved = torch.load(run / WEIGHTS, map_location=device, weights_only=True)

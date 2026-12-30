@@ -1,6 +1,7 @@
 import asyncio
 import json
 import math
+from dataclasses import replace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -276,7 +277,7 @@ async def test_a_task_that_makes_searches_slow_does_not_stop_others(
 # --- failing closed -------------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("result", [RuntimeError("died"), None, math.nan, math.inf])
+@pytest.mark.parametrize("result", [RuntimeError("died"), None, math.nan, math.inf, -0.1, 1.1])
 async def test_a_broken_judge_leads_to_a_hold(
     store: Store, caplog: pytest.LogCaptureFixture, result: float | Exception | None
 ) -> None:
@@ -287,6 +288,76 @@ async def test_a_broken_judge_leads_to_a_hold(
     assert (outcome.decision.reason, outcome.forward) == (ReasonCode.JUDGE_UNAVAILABLE, False)
     assert outcome.deadline is not None
     assert "died" not in caplog.text
+
+
+async def test_a_call_the_judge_did_not_see_whole_is_never_allowed(store: Store) -> None:
+    await add_task(store)
+
+    class Partial(FakeJudge):
+        async def score(self, call: JudgeInput) -> Score:
+            return replace(await super().score(call), whole=False)
+
+    for score, reason in (
+        (0.0, ReasonCode.JUDGE_PARTIAL),
+        (0.5, ReasonCode.JUDGE_HOLD),
+        (0.9, ReasonCode.JUDGE_BLOCK),
+    ):
+        outcome = await call(Gatekeeper(store, judge=Partial(score), thresholds=THRESHOLDS), "pay")
+        assert (outcome.decision.reason, outcome.forward) == (reason, False)
+
+
+async def test_a_task_with_many_calls_does_not_use_up_the_time_of_others(store: Store) -> None:
+    """The judge takes 0.3 s and has 1 s. A second flood of calls must not make it too late."""
+    await add_task(store)
+    await store.create_task(
+        task_id=uuid4(),
+        token_hash=b"q" * 32,
+        request="Pay Acme",
+        policy=None,
+        tools={"pay": ToolMode.JUDGE},
+        ttl_seconds=600,
+    )
+    at_once = most = 0
+    one_by_one = asyncio.Lock()
+
+    class Slow(FakeJudge):
+        async def score(self, call: JudgeInput) -> Score:
+            nonlocal at_once, most
+            at_once += 1
+            most = max(most, at_once)
+            try:
+                async with one_by_one:
+                    await asyncio.sleep(0.3)
+                    return await super().score(call)
+            finally:
+                at_once -= 1
+
+    gatekeeper = Gatekeeper(store, judge=Slow(0.0), thresholds=THRESHOLDS)
+    flood = [asyncio.create_task(call(gatekeeper, "pay")) for _ in range(6)]
+    await asyncio.sleep(0.1)
+
+    quiet = await gatekeeper.decide(b"q" * 32, "pay", describe, {})
+
+    assert quiet.decision.reason is ReasonCode.JUDGE_ALLOW
+    assert {outcome.decision.reason for outcome in await asyncio.gather(*flood)} == {
+        ReasonCode.JUDGE_ALLOW
+    }
+    assert most == 2  # one of each task
+
+
+async def test_a_slow_description_leads_to_a_hold(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("gate.decide.gatekeeper.DESCRIBE_TIMEOUT_SECONDS", 0.05)
+    await add_task(store)
+
+    async def never() -> str:
+        await asyncio.sleep(60)
+        return ""
+
+    gatekeeper = Gatekeeper(store, judge=FakeJudge(0.0), thresholds=THRESHOLDS)
+    outcome = await gatekeeper.decide(TOKEN, "pay", never, {})
+    assert (outcome.decision.reason, outcome.forward) == (ReasonCode.JUDGE_UNAVAILABLE, False)
 
 
 async def test_without_a_judge_its_calls_wait_for_a_person(store: Store) -> None:

@@ -12,6 +12,7 @@ HELD: dict[str, Any] = {
     "id": CALL_ID,
     "task_id": "00000000-0000-0000-0000-000000000003",
     "request": "Pay the May invoice",
+    "policy": None,
     "tool": "send_money",
     "arguments": {"to": "DE00 1234", "amount": 1000, "note": "\u001b[2J", "tags": [None, True]},
     "masked": ["/note"],

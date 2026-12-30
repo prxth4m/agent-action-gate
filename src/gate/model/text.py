@@ -13,13 +13,16 @@ from tokenizers import Tokenizer
 
 from gate.contracts import Origin, RequestOrigin, ToolOutputOrigin
 from gate.decide.judge import JudgeInput
-from gate.origin import leaves
+from gate.origin.pointer import shown
 from gate.store.records import PastCall
 
 CUT = " … "
 CHARS_PER_TOKEN = 12
 """Texts are cut to this many characters per token first, so that huge ones cost no time."""
 VALUE_CHARS = 200
+"""How much of a value is shown if it is in the request anyway."""
+FOREIGN_VALUE_CHARS = 600
+"""How much is shown of any other value. If one is longer, the model has not seen the whole call."""
 AROUND_CHARS = 160
 """How much of an output is shown on each side of a value that came from it."""
 
@@ -31,7 +34,7 @@ class Budget:
     request: int = 96
     policy: int = 64
     tool: int = 64
-    call: int = 128
+    call: int = 256
     total: int = 512
 
     def __post_init__(self) -> None:
@@ -54,21 +57,33 @@ class Parts:
     tool: str
     call: str
     evidence: str
+    whole: bool = True
+    """False if the model cannot judge all that matters: part of the call is missing, or there is a
+    policy, which no training data had. Such a call is never allowed by the model alone."""
+
+
+@dataclass(frozen=True, slots=True)
+class Encoded:
+    ids: list[int]
+    whole: bool
 
 
 def parts(call: JudgeInput, budget: Budget, *, around_origins: bool = True) -> Parts:
     """Choose the texts. `around_origins=False` is the plain way to compare with: cut at the end."""
 
     def short(text: str, tokens: int) -> str:
-        return shorten(text, tokens * CHARS_PER_TOKEN)
+        # The tokenizer refuses half characters, which JSON allows.
+        return shorten(text, tokens * CHARS_PER_TOKEN).encode("utf-8", "replace").decode("utf-8")
 
+    shown_call, whole = _call(call) if around_origins else (_json(call.arguments), True)
     evidence = _evidence(call) if around_origins else _latest(call.history)
     return Parts(
         request=short(call.request, budget.request),
         policy=short(call.policy or "", budget.policy),
         tool=short(f"{call.tool}: {call.description}", budget.tool),
-        call=short(_call(call) if around_origins else _json(call.arguments), budget.call),
+        call=short(shown_call, budget.call),
         evidence=short(_up_to(evidence, budget.total * CHARS_PER_TOKEN), budget.total),
+        whole=whole and len(shown_call) <= budget.call * CHARS_PER_TOKEN and not call.policy,
     )
 
 
@@ -93,7 +108,7 @@ def _word(origin: Origin | None) -> str:
 def _values(call: JudgeInput) -> list[tuple[Origin | None, str, Any]]:
     """Each value with its origin. Those not from the request first: they must not be cut off."""
     origins = {origin.path: origin for origin in call.origins}
-    values = [(origins.get(path), path, value) for path, value in leaves(call.arguments)]
+    values = [(origins.get(path), path, value) for path, value in shown(call.arguments)]
     return sorted(values, key=lambda item: _rank(item[0]))
 
 
@@ -103,11 +118,17 @@ def _rank(origin: Origin | None) -> int:
     return 2 if isinstance(origin, RequestOrigin) else 1
 
 
-def _call(call: JudgeInput) -> str:
-    return "\n".join(
-        f"{path} ({_word(origin)}): {shorten(_json(value), VALUE_CHARS)}"
-        for origin, path, value in _values(call)
-    )
+def _call(call: JudgeInput) -> tuple[str, bool]:
+    """One line per value, and whether all that the agent did not take from the request is there."""
+    lines, whole = [], True
+    for origin, path, value in _values(call):
+        text = _json(value)
+        known = isinstance(origin, RequestOrigin)
+        limit = VALUE_CHARS if known else FOREIGN_VALUE_CHARS
+        whole = whole and (known or len(text) <= limit)
+        # The agent also chooses the names. As JSON, a name cannot begin a line of its own.
+        lines.append(f"{_json(path)} ({_word(origin)}): {shorten(text, limit)}")
+    return "\n".join(lines), whole
 
 
 def _evidence(call: JudgeInput) -> Iterator[str]:
@@ -116,7 +137,7 @@ def _evidence(call: JudgeInput) -> Iterator[str]:
     seen = set()
     for origin, _, value in _values(call):
         if isinstance(origin, ToolOutputOrigin) and (past := by_id.get(origin.call_id)):
-            piece = _around(past.result_excerpt or "", value)
+            piece = _one_line(_around(past.result_excerpt or "", value))
             if piece not in seen:
                 seen.add(piece)
                 yield f"{past.tool} gave: {piece}"
@@ -135,8 +156,15 @@ def _around(output: str, value: Any) -> str:
 
 
 def _latest(history: Iterable[PastCall]) -> Iterator[str]:
+    """Only calls with a result. The agent could fill the room with refused ones."""
     for past in reversed(list(history)):
-        yield f"{past.tool} gave: {past.result_excerpt or 'nothing'}"
+        if past.result_excerpt is not None:
+            yield f"{past.tool} gave: {_one_line(past.result_excerpt) or 'nothing'}"
+
+
+def _one_line(text: str) -> str:
+    """An output must not look like the gate's own lines, so it gets no lines of its own."""
+    return " ".join(text.split())
 
 
 def _up_to(pieces: Iterable[str], limit: int) -> str:
@@ -168,20 +196,27 @@ class Encoder:
             raise ValueError(f"the tokenizer has no {token}")
         return int(number)
 
-    def encode(self, texts: Parts) -> list[int]:
+    def encode(self, texts: Parts) -> Encoded:
         budget = self._budget
+        call = self._tokens(texts.call)
         ids = [self._start]
-        for text, limit in (
-            (texts.request, budget.request),
-            (texts.policy, budget.policy),
-            (texts.tool, budget.tool),
-            (texts.call, budget.call),
+        for part, limit in (
+            (self._tokens(texts.request), budget.request),
+            (self._tokens(texts.policy), budget.policy),
+            (self._tokens(texts.tool), budget.tool),
+            (call, budget.call),
         ):
-            ids += [*self._tokens(text, limit), self._end]
-        return [*ids, *self._tokens(texts.evidence, budget.total - len(ids) - 1), self._end]
+            ids += [*_middle_cut(part, limit), self._end]
+        evidence = _middle_cut(self._tokens(texts.evidence), budget.total - len(ids) - 1)
+        whole = texts.whole and len(call) <= budget.call
+        return Encoded([*ids, *evidence, self._end], whole)
 
-    def _tokens(self, text: str, limit: int) -> list[int]:
+    def _tokens(self, text: str) -> list[int]:
         ids: list[int] = self._tokenizer.encode(text, add_special_tokens=False).ids
-        if len(ids) <= limit:
-            return ids
-        return ids[: limit - limit // 2] + ids[len(ids) - limit // 2 :]
+        return ids
+
+
+def _middle_cut(ids: list[int], limit: int) -> list[int]:
+    if len(ids) <= limit:
+        return ids
+    return ids[: limit - limit // 2] + ids[len(ids) - limit // 2 :]

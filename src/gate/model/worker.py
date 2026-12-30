@@ -19,11 +19,22 @@ def main() -> None:
     model.score(Parts("", "", "", "", ""))  # the first run is slow
     print("ready", file=answers, flush=True)
     for line in sys.stdin:
-        print(json.dumps(model.score(Parts(**json.loads(line)))), file=answers, flush=True)
+        print(json.dumps(_answer(model, json.loads(line))), file=answers, flush=True)
 
 
-def request_line(texts: Parts) -> bytes:
-    return json.dumps(asdict(texts)).encode() + b"\n"
+def _answer(model: OnnxModel, request: dict[str, object]) -> dict[str, object]:
+    number = request.pop("number")
+    try:
+        scored = model.score(Parts(**request))  # type: ignore[arg-type]
+    except Exception as error:  # noqa: BLE001
+        # One text that cannot be scored must not end the process for all other calls. Only the
+        # type is passed on, because the message may quote the text.
+        return {"number": number, "error": type(error).__name__}
+    return {"number": number, "score": scored.value, "whole": scored.whole}
+
+
+def request_line(texts: Parts, number: int = 0) -> bytes:
+    return json.dumps({"number": number, **asdict(texts)}).encode() + b"\n"
 
 
 if __name__ == "__main__":

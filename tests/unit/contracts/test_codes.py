@@ -22,6 +22,7 @@ def test_every_reason_leads_to_the_verdict_in_the_design() -> None:
         "judge_allow": "allow",
         "judge_hold": "hold",
         "judge_block": "block",
+        "judge_partial": "hold",
         "judge_unavailable": "hold",
         "tool_not_granted": "block",
         "call_too_large": "block",

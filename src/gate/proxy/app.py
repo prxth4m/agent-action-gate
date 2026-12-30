@@ -76,14 +76,16 @@ def build_app(
     async def lifespan(app: Starlette) -> AsyncIterator[None]:
         with suppress(StoreUnavailable):
             await store.heartbeat()
-        async with (
-            mcp_app.router.lifespan_context(mcp_app),
-            _running(_beat(store), waiting.listen()),
-            model or nullcontext(),
-        ):
-            yield
-        await middleware.drain()
-        await store.close()
+        try:
+            async with (
+                mcp_app.router.lifespan_context(mcp_app),
+                _running(_beat(store), waiting.listen()),
+                model or nullcontext(),
+            ):
+                yield
+        finally:
+            await middleware.drain()
+            await store.close()
 
     return Starlette(
         routes=[
