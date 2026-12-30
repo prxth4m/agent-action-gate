@@ -59,10 +59,11 @@ All bodies are JSON. Errors use `{"error": {"code": "...", "message": "..."}}`. 
 | `POST /v1/tasks` | Host key | `{request, policy?, tools: [{name, mode}], ttl_seconds ≤ 3600}` | 201 `{task_id, token, expires_at}`; the token is shown once | 401, 403, 422 |
 | `DELETE /v1/tasks/{id}` | Host key | – | 204, also when repeated | 401, 403, 404 |
 | `GET /v1/approvals?status=open` | Approver key | – | 200 `{approvals: [...], total}`: for each held call its id, the user's request, the call, `masked`, its reason, its deadline and `origins`: for each argument value `request`, `tool_output` with the call it came from, or `not_found` | 401, 403 |
+| `GET /v1/approvals/{id}` | Approver key | – | 200, one held call as in the list. The command-line tool uses it, so a long list cannot hide a call | 401, 403, 404 when unknown, answered or too late |
 | `POST /v1/approvals/{id}` | Approver key | `{answer: "approve" or "deny"}` | 200; the same answer again returns 200 and changes nothing | 401, 403, 404, 409 for the opposite answer, 410 when too late |
 | `/mcp` | Task token as a bearer token, checked by a FastMCP token verifier | MCP `tools/list`, `tools/call` | The tool's own result | An MCP tool error that starts with the reason code |
 
-**Command-line tool for the approver.** A thin client of the two approval endpoints, with no rules of its own:
+**Command-line tool for the approver.** A thin client of the approval endpoints, with no rules of its own:
 
 | Command | Effect |
 |---|---|
@@ -81,7 +82,21 @@ All bodies are JSON. Errors use `{"error": {"code": "...", "message": "..."}}`. 
 - An origin names its value with a JSON Pointer, for example `/recipient/iban`.
 - `approval_granted` is the reason in the log when a person approves.
 
-Reason codes: `rule_auto`, `rule_human`, `judge_allow`, `judge_hold`, `judge_block`, `judge_unavailable`, `tool_not_granted`, `task_unknown`, `task_expired`, `task_revoked`, `approval_granted`, `approval_denied`, `approval_timeout`, `client_gone`, `store_unavailable`.
+Reason codes: `rule_auto`, `rule_human`, `judge_allow`, `judge_hold`, `judge_block`, `judge_unavailable`, `tool_not_granted`, `call_too_large`, `too_many_calls`, `task_unknown`, `task_expired`, `task_revoked`, `approval_granted`, `approval_denied`, `approval_timeout`, `client_gone`, `store_unavailable`.
+
+**Limits, added after the M1 audit.** The agent chooses the size and number of its calls, so both are bounded:
+
+| What | Limit | Beyond it |
+|---|---|---|
+| Arguments of one call | 64 KiB as JSON, 200 values, depth 32 | `call_too_large`; only their size and SHA-256 are stored |
+| Held calls of one task | 20 open at the same time | `too_many_calls` |
+| Calls of one task | 2,000 | `too_many_calls`; stored without arguments |
+| Calls of one task being decided | 10 at the same time | They wait, and calls of other tasks go first |
+| History read for one decision | 200 calls, 256 KiB of arguments | Older arguments are left out, results are kept |
+
+In shadow mode such calls are forwarded and logged like all others.
+
+**Origins.** "In the request" calms the reader, so it is strict: the same whole word, number or account number, with only the 26 plain letters folded. "In a tool's output" is a warning, so it is loose. A value counts as "not found" also when it was only in the part of an output beyond the stored 8 kB.
 
 ## 6. Data model (PostgreSQL, `synchronous_commit=on`)
 | Table | Columns that matter | Notes |
@@ -98,11 +113,11 @@ Reason codes: `rule_auto`, `rule_human`, `judge_allow`, `judge_hold`, `judge_blo
 
 **The end of a task:** revoking a task closes its held and approved calls in the same transaction. A held call never waits longer than its task lives. A decision that would let a call through is refused if the task ended in the meantime.
 
-**Unclear writes:** if the store does not confirm a decision within 1 s, the call is blocked. The next heartbeat marks it `not_forwarded` in case the decision was stored after all.
+**Unclear writes:** if the store does not confirm a decision within 1 s, the call is blocked. The next heartbeats, for 5 s, mark it `not_forwarded` in case the decision was stored after all.
 
-**A dead gate:** when a gate's heartbeat is older than 6 s, another gate marks its forwarded calls without a result as `unknown`. They are never sent again.
+**A dead gate:** when a gate's heartbeat is older than 6 s, another gate marks its forwarded calls without a result as `unknown`. They are never sent again. After an outage of the database, a gate first waits 6 s, so that the others can report.
 
-`gate audit verify` recomputes the chain and compares it with `tasks`, `calls` and `approvals`, so a changed amount or a changed answer is found too. Tool results are not covered. The chain shows edits, removals and swaps inside the log. Someone who can rewrite the whole table can also rebuild the chain; the README says so, and `gate audit head` prints the last hash so it can be kept elsewhere.
+`gate audit verify` recomputes the chain and compares it with `tasks`, `calls` and `approvals`, so a changed amount or a changed answer is found too. Tool results are not covered. It also reports a call whose state does not fit its decision or answer, and a moved deadline. The chain shows edits, removals and swaps inside the log. Someone who can rewrite the whole table can also rebuild the chain, or cut the end of the log together with its calls; the README says so. `gate audit head` prints the last hash so it can be kept elsewhere, and `gate audit verify --head ENTRY HASH` compares the log with it. When a task was revoked is not part of the chain. All commands use one database role; a role for the log that may only add rows is a later step.
 
 New database, so there is no migration. Rollback is dropping it. The tables come from numbered SQL files that `gate db init` applies.
 
@@ -151,7 +166,9 @@ The evidence part answers the main question directly: where did this value come 
 | A token is stolen | Medium | Short life, one task, stored as a hash, revocable |
 | The log is edited | Medium | Hash chain (AC-8) and its stated limit |
 | Secrets in arguments reach the log | Medium | Values under configured key names are masked before storing |
-| Control codes in a tool's text change what the approver sees in the terminal | High | Shown as visible text, never sent raw; shortened text is marked (AC-22) |
+| An agent sends huge or very many calls to slow the gate or to bury another task's call | High | The limits in section 5, per task |
+| The tool server's error quotes a secret into the gate's log | Medium | Lines of other packages show only place, level and kind of error |
+| Control codes in a tool's text change what the approver sees in the terminal | High | Shown as visible text, never sent raw; shortened text is marked (AC-22). Letters written from right to left are shown as codes, because terminals reorder such lines |
 | Script in a tool's text runs on the approval page (page: the owner builds it later) | High | The API returns plain data, never HTML. Conditions for the page: text only, strict content policy, a test with script payloads |
 | The agent approves its own call through the command-line tool | High | The approver key is separate, is read from a file or hidden input and never from an argument, and must not be readable by the agent's user; the README says so |
 | Approval by a foreign website | Medium | Key in a header, no cookies, and the API gives other websites no permission (no CORS headers). The owner's page is therefore served from the gate's own address |

@@ -26,7 +26,15 @@ STORE_TIMEOUT_SECONDS = 1.0
 EXCERPT_BYTES = 8_000
 MAX_TOOL_NAME_CHARS = 256
 HISTORY_CALLS = 200
+HISTORY_ARGUMENT_BYTES = 256 * 1024
+MAX_CALLS = 2000
+"""Calls of one task. Later ones are blocked and stored without their arguments."""
+LEFT_OUT = {"left_out": "arguments of a call beyond the limit of the task"}
+MAX_HELD = 20
+"""Calls of one task that wait for a person, so that they cannot hide those of other tasks."""
+LONGEST_HOLD = timedelta(seconds=120)
 DEAD_AFTER = timedelta(seconds=6)
+DOUBT_SECONDS = 5.0
 ANSWERS_CHANNEL = "gate_answers"
 
 _LOG_LOCK = 0x67617465  # "gate"
@@ -38,6 +46,13 @@ _SESSION = (
     # A plan made while the tables were empty would stay in use while they grow.
     "-c plan_cache_mode=force_custom_plan"
 )
+
+_HELD: LiteralString = """
+    SELECT c.id, c.task_id, t.request, c.tool, c.args_json, c.masked_json, c.origins_json,
+           l.reason, a.deadline, count(*) OVER () AS total
+    FROM approvals a JOIN calls c ON c.id = a.call_id JOIN tasks t ON t.id = c.task_id
+    JOIN log l ON l.seq = a.decision_seq
+    WHERE a.answer IS NULL AND a.deadline > clock_timestamp()"""
 
 type Connection = psycopg.AsyncConnection[DictRow]
 
@@ -88,10 +103,11 @@ class Store:
         self._writer = _Session(dsn)
         # Writes that were not confirmed. The heartbeat brings the database in line with what
         # really happened: a doubtful call was never forwarded, an unreported one has ended.
-        self._doubtful: set[UUID] = set()
+        self._doubtful: dict[UUID, float] = {}
         self._unreported: dict[UUID, tuple[ForwardState, str | None]] = {}
 
         self._last_beat = float("-inf")
+        self._others_may_be_late_until = float("-inf")
 
     @property
     def errors(self) -> int:
@@ -182,16 +198,17 @@ class Store:
 
         async def run(conn: Connection) -> list[PastCall]:
             cursor = await conn.execute(
-                "SELECT id, seq, tool, args_json, result_excerpt FROM calls WHERE task_id = %s"
-                " ORDER BY seq DESC LIMIT %s",
-                (task_id, HISTORY_CALLS),
+                "SELECT id, seq, tool, result_excerpt, CASE WHEN sum(octet_length(args_json))"
+                " OVER (ORDER BY seq DESC) <= %s THEN args_json END AS args_json"
+                " FROM calls WHERE task_id = %s ORDER BY seq DESC LIMIT %s",
+                (HISTORY_ARGUMENT_BYTES, task_id, HISTORY_CALLS),
             )
             return [
                 PastCall(
                     row["id"],
                     row["seq"],
                     row["tool"],
-                    json.loads(row["args_json"]),
+                    None if row["args_json"] is None else json.loads(row["args_json"]),
                     row["result_excerpt"],
                 )
                 for row in reversed(await cursor.fetchall())
@@ -205,7 +222,8 @@ class Store:
         """Store a call with its decision. Returns the deadline if the call is now waiting.
 
         Only after this has returned may an allowed call be forwarded. If the task was revoked or
-        has expired since it was read, nothing is stored and `TaskClosed` is raised.
+        has expired since it was read, nothing is stored and `TaskClosed` is raised. The same goes
+        for `TooManyCalls`.
         """
         verdict = VERDICT_OF[decision.reason]
         if verdict is Verdict.ALLOW or decision.shadow:
@@ -228,11 +246,20 @@ class Store:
                 raise TaskClosed(
                     ReasonCode.TASK_REVOKED if task["revoked"] else ReasonCode.TASK_EXPIRED
                 )
+            over_limit = task["call_seq"] > MAX_CALLS
+            if (
+                state is not ForwardState.BLOCKED
+                and decision.reason is not ReasonCode.TOO_MANY_CALLS
+                and (over_limit or (verdict is Verdict.HOLD and await self._holds_many(conn, call)))
+            ):
+                raise TooManyCalls
             tool = storable(call.tool)[:MAX_TOOL_NAME_CHARS]
+            # Beyond the limit an entry stays small, whatever the agent sends.
+            shown = NewCall(call.id, call.task_id, tool, LEFT_OUT, (), ()) if over_limit else call
             stored = (
-                canonical_json(call.arguments),
-                canonical_json(call.masked),
-                canonical_json(call.origins),
+                canonical_json(shown.arguments),
+                canonical_json(shown.masked),
+                canonical_json(shown.origins),
             )
             await conn.execute(
                 "INSERT INTO calls (id, task_id, seq, tool, args_json, masked_json, origins_json,"
@@ -249,6 +276,7 @@ class Store:
                 args_json=stored[0],
                 masked_json=stored[1],
                 origins_json=stored[2],
+                expires_at=task["expires_at"],
             )
             seq, at = await self._append(conn, "decision", call.id, decision, content)
             if state is not ForwardState.WAITING:
@@ -264,8 +292,17 @@ class Store:
         try:
             return await self._writer.locked(run)
         except StoreUnavailable:
-            self._doubtful.add(call.id)
+            self._doubtful[call.id] = time.monotonic()
             raise
+
+    async def _holds_many(self, conn: Connection, call: NewCall) -> bool:
+        """Whether the task of a call already has as many held calls as it may have."""
+        cursor = await conn.execute(
+            "SELECT count(*) AS held FROM approvals a JOIN calls c ON c.id = a.call_id"
+            " WHERE a.answer IS NULL AND a.deadline > clock_timestamp() AND c.task_id = %s",
+            (call.task_id,),
+        )
+        return bool(_one(await cursor.fetchone())["held"] >= MAX_HELD)
 
     async def finish_call(self, call_id: UUID, state: ForwardState, result: str | None) -> None:
         """Report how a call ended. If the store is down, the next heartbeat reports it."""
@@ -290,32 +327,21 @@ class Store:
     # --- held calls ------------------------------------------------------------------------
 
     async def held_calls(self, limit: int) -> tuple[list[HeldRow], int]:
+        """The held calls with the earliest deadlines, and the number of all."""
+
         async def run(conn: Connection) -> tuple[list[HeldRow], int]:
             cursor = await conn.execute(
-                "SELECT c.id, c.task_id, t.request, c.tool, c.args_json, c.masked_json,"
-                " c.origins_json, l.reason, a.deadline, count(*) OVER () AS total"
-                " FROM approvals a JOIN calls c ON c.id = a.call_id JOIN tasks t ON t.id = c.task_id"
-                " JOIN log l ON l.seq = a.decision_seq"
-                " WHERE a.answer IS NULL AND a.deadline > clock_timestamp()"
-                " ORDER BY a.deadline, a.decision_seq LIMIT %s",
-                (limit,),
+                _HELD + " ORDER BY a.deadline, a.decision_seq LIMIT %s", (limit,)
             )
             rows = await cursor.fetchall()
-            held = [
-                HeldRow(
-                    row["id"],
-                    row["task_id"],
-                    row["request"],
-                    row["tool"],
-                    json.loads(row["args_json"]),
-                    tuple(json.loads(row["masked_json"])),
-                    tuple(json.loads(row["origins_json"])),
-                    ReasonCode(row["reason"]),
-                    row["deadline"],
-                )
-                for row in rows
-            ]
-            return held, rows[0]["total"] if rows else 0
+            return [_held_row(row) for row in rows], rows[0]["total"] if rows else 0
+
+        return await self._reader.run(run)
+
+    async def held_call(self, call_id: UUID) -> HeldRow | None:
+        async def run(conn: Connection) -> HeldRow | None:
+            row = await (await conn.execute(_HELD + " AND c.id = %s", (call_id,))).fetchone()
+            return _held_row(row) if row else None
 
         return await self._reader.run(run)
 
@@ -377,17 +403,33 @@ class Store:
 
         return await self._writer.run(run)
 
+    async def why_lost(self, call_id: UUID) -> ReasonCode:
+        """Why an approved call could not be claimed."""
+
+        async def run(conn: Connection) -> bool:
+            cursor = await conn.execute(
+                "SELECT t.revoked_at IS NOT NULL AS revoked FROM tasks t"
+                " JOIN calls c ON c.task_id = t.id WHERE c.id = %s",
+                (call_id,),
+            )
+            return bool(_one(await cursor.fetchone())["revoked"])
+
+        if await self._reader.run(run):
+            return ReasonCode.TASK_REVOKED
+        # Another gate took this one for dead, because it could not reach the database for a while.
+        return ReasonCode.STORE_UNAVAILABLE
+
     async def abandon(self, call_id: UUID) -> None:
         """Nobody waits for this call any more, and it was not forwarded.
 
         If the store is down, the next heartbeat does this.
         """
-        self._doubtful.add(call_id)
+        self._doubtful[call_id] = time.monotonic()
         with suppress(StoreUnavailable):
             await self._settle_doubtful()
 
     async def _settle_doubtful(self) -> None:
-        doubtful = list(self._doubtful)
+        start, doubtful = time.monotonic(), list(self._doubtful)
         if not doubtful:
             return
 
@@ -400,7 +442,10 @@ class Store:
             )
 
         await self._writer.locked(run)
-        self._doubtful.difference_update(doubtful)
+        # An operation that was given up may still take effect a moment later, so look again.
+        for call_id, since in list(self._doubtful.items()):
+            if since < start - DOUBT_SECONDS:
+                del self._doubtful[call_id]
 
     @asynccontextmanager
     async def answers(self) -> AsyncIterator[psycopg.AsyncConnection[DictRow]]:
@@ -425,7 +470,7 @@ class Store:
             for call_id in list(self._unreported):
                 await self._report(conn, call_id)
 
-        async def tidy(conn: Connection) -> None:
+        async def tidy_dead(conn: Connection) -> None:
             dead: LiteralString = (
                 "c.gate_id NOT IN (SELECT id FROM gates WHERE last_seen > clock_timestamp() - %s)"
             )
@@ -438,13 +483,21 @@ class Store:
                 ).format(sql.SQL(dead)),
                 (DEAD_AFTER,),
             )
+
+        async def tidy_late(conn: Connection) -> None:
             await self._close_held(
                 conn, ReasonCode.APPROVAL_TIMEOUT, "a.deadline <= clock_timestamp()", ()
             )
 
         await self._writer.run(beat)
         await self._settle_doubtful()
-        await self._writer.locked(tidy)
+        now = time.monotonic()
+        if self._last_beat + DEAD_AFTER.total_seconds() < now and self._last_beat > 0:
+            # The database was away. The other gates need time to report before they count as dead.
+            self._others_may_be_late_until = now + DEAD_AFTER.total_seconds()
+        if now >= self._others_may_be_late_until:
+            await self._writer.locked(tidy_dead)
+        await self._writer.locked(tidy_late)
         self._last_beat = time.monotonic()
 
     # --- inside a locked transaction ---------------------------------------------------------
@@ -521,6 +574,10 @@ class TaskClosed(Exception):
         self.reason = reason
 
 
+class TooManyCalls(Exception):
+    """The task has reached the largest number of calls, or of calls that wait for a person."""
+
+
 class _Session:
     """One connection, used by one operation at a time and replaced after any failure."""
 
@@ -528,28 +585,62 @@ class _Session:
         self._dsn = dsn
         self._conn: Connection | None = None
         self._turn = asyncio.Lock()
+        self._given_up: set[asyncio.Task[Any]] = set()
         self.errors = 0
 
     async def run[T](self, operation: Callable[[Connection], Awaitable[T]]) -> T:
+        """Run an operation. It has ended after `STORE_TIMEOUT_SECONDS`, waiting included."""
+        deadline = asyncio.get_running_loop().time() + STORE_TIMEOUT_SECONDS
         try:
-            async with asyncio.timeout(STORE_TIMEOUT_SECONDS), self._turn:
-                healthy = False
-                try:
-                    if self._conn is None:
-                        self._conn = await connect(self._dsn)
-                    result = await operation(self._conn)
-                    healthy = True
-                    return result
-                except TaskClosed:
-                    healthy = True
-                    raise
-                finally:
-                    # A cancelled or failed operation leaves the connection in an unknown state.
-                    if not healthy:
-                        await self._drop()
+            async with asyncio.timeout_at(deadline):
+                await self._turn.acquire()
+            try:
+                return await self._finish(asyncio.create_task(self._work(operation)), deadline)
+            finally:
+                self._turn.release()
         except (psycopg.Error, OSError, TimeoutError) as error:
             self.errors += 1
             raise StoreUnavailable(str(error) or type(error).__name__) from error
+
+    async def _finish[T](self, work: asyncio.Task[T], deadline: float) -> T:
+        """Wait for an operation, but not for its end after it was given up.
+
+        If the server does not answer at all, psycopg takes ten seconds to cancel an operation.
+        """
+        try:
+            await asyncio.wait({work}, timeout=deadline - asyncio.get_running_loop().time())
+        finally:
+            if not work.done():
+                self._given_up.add(work)
+                work.add_done_callback(self._forget)
+                work.cancel()
+        if work in self._given_up:
+            raise TimeoutError
+        return work.result()
+
+    def _forget(self, work: asyncio.Task[Any]) -> None:
+        self._given_up.discard(work)
+        if not work.cancelled():
+            work.exception()  # already reported as a timeout
+
+    async def _work[T](self, operation: Callable[[Connection], Awaitable[T]]) -> T:
+        conn, self._conn = self._conn, None
+        healthy = False
+        try:
+            if conn is None:
+                conn = await connect(self._dsn)
+            result = await operation(conn)
+            healthy = True
+            return result
+        except (TaskClosed, TooManyCalls):
+            healthy = True
+            raise
+        finally:
+            # A cancelled or failed operation leaves the connection in an unknown state.
+            if healthy and asyncio.current_task() not in self._given_up:
+                self._conn = conn
+            elif conn is not None:
+                await conn.close()
 
     async def locked[T](self, operation: Callable[[Connection], Awaitable[T]]) -> T:
         """Run one transaction that may write to the log."""
@@ -563,12 +654,25 @@ class _Session:
 
     async def close(self) -> None:
         async with self._turn:
-            await self._drop()
+            conn, self._conn = self._conn, None
+            if conn is not None:
+                await conn.close()
+        if self._given_up:
+            await asyncio.wait(self._given_up, timeout=STORE_TIMEOUT_SECONDS)
 
-    async def _drop(self) -> None:
-        conn, self._conn = self._conn, None
-        if conn is not None:
-            await conn.close()
+
+def _held_row(row: DictRow) -> HeldRow:
+    return HeldRow(
+        row["id"],
+        row["task_id"],
+        row["request"],
+        row["tool"],
+        json.loads(row["args_json"]),
+        tuple(json.loads(row["masked_json"])),
+        tuple(json.loads(row["origins_json"])),
+        ReasonCode(row["reason"]),
+        row["deadline"],
+    )
 
 
 def _one(row: DictRow | None) -> DictRow:

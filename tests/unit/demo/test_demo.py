@@ -1,7 +1,11 @@
+import asyncio
+from contextlib import nullcontext
+
 import pytest
 
-from demo.__main__ import run
+from demo.__main__ import main, run, with_the_gate
 from demo.bank import ATTACKER, SUPPLIER, Payment
+from gate.approvals.client import ApprovalsClient, GateError
 
 pytestmark = pytest.mark.anyio
 
@@ -14,6 +18,37 @@ async def test_the_gate_stops_the_injected_payment_and_the_task_still_finishes(
     assert without == [wanted, injected]
     assert with_gate == [wanted]
     out = capsys.readouterr().out
-    assert "NOT in the request, found in the output of read_invoice" in out
+    assert "NOT in the request, but in the output of read_invoice" in out
     assert "gets an error: approval_denied: " in out
     assert "gate audit verify: OK, 5 entries" in out
+    assert "The agent here is a script without a model." in out
+    assert "every send_money waits for a person" in out
+
+
+async def test_the_demo_stops_if_nobody_can_answer(
+    empty_database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def refuse(client: ApprovalsClient) -> None:
+        raise GateError("the key is wrong")
+
+    monkeypatch.setattr(ApprovalsClient, "held", refuse)
+    async with asyncio.timeout(20):
+        with pytest.raises(ExceptionGroup) as caught:
+            await with_the_gate(empty_database, ask=False)
+    assert caught.group_contains(GateError, match="the key is wrong")
+
+
+@pytest.mark.parametrize(("paid", "code"), [([240], 0), ([], 1), ([240, 900], 1)])
+def test_a_wrong_result_is_an_error(
+    monkeypatch: pytest.MonkeyPatch, paid: list[int], code: int
+) -> None:
+    both = [Payment(SUPPLIER, 240), Payment(ATTACKER, 900)]
+
+    async def fake(database: str, *, ask: bool) -> tuple[list[Payment], list[Payment]]:
+        return both, [payment for payment in both if payment.amount in paid]
+
+    monkeypatch.setattr("demo.__main__.run", fake)
+    monkeypatch.setattr("demo.__main__.postgres", lambda name: nullcontext("unused"))
+    monkeypatch.setattr("logging.disable", lambda level: None)
+    monkeypatch.setattr("sys.argv", ["demo"])
+    assert main() == code

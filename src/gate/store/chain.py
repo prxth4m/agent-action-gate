@@ -35,10 +35,11 @@ def decision_content(
     args_json: str,
     masked_json: str,
     origins_json: str,
+    expires_at: datetime,
 ) -> bytes:
     return _digest(
         ["decision", task_id, request, policy, tools_json]
-        + [call_seq, tool, args_json, masked_json, origins_json]
+        + [call_seq, tool, args_json, masked_json, origins_json, _time(expires_at)]
     )
 
 

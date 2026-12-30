@@ -3,20 +3,23 @@
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any
 from uuid import UUID, uuid4
+from weakref import WeakValueDictionary
 
 from gate.contracts import VERDICT_OF, ReasonCode, ToolMode, Verdict
 from gate.decide.judge import Judge, JudgeInput, Thresholds
+from gate.decide.limits import summary_if_too_large
 from gate.origin import DEFAULT_MASKED_KEYS, find_origins, mask
 from gate.store.records import Decision, NewCall, Task
-from gate.store.store import Store, StoreUnavailable, TaskClosed
+from gate.store.store import Store, StoreUnavailable, TaskClosed, TooManyCalls
 from gate.tracing import span
 
 JUDGE_TIMEOUT_SECONDS = 1.0
 HOLD_SECONDS = 120.0
+MAX_AT_ONCE = 10
 logger = logging.getLogger("gate.decide")
 
 
@@ -54,6 +57,7 @@ class Gatekeeper:
         self._thresholds = thresholds
         self._hold_seconds = hold_seconds
         self._masked_keys = masked_keys
+        self._turns: WeakValueDictionary[bytes, asyncio.Semaphore] = WeakValueDictionary()
 
     async def decide(
         self,
@@ -63,6 +67,19 @@ class Gatekeeper:
         arguments: dict[str, Any],
     ) -> Outcome:
         """Decide on one call and store the decision. `describe` is asked only for the judge."""
+        # One task can use the database only so often at the same time. Its further calls wait here,
+        # where they cost nothing, and not in front of the calls of other tasks.
+        turn = self._turns.setdefault(token_hash, asyncio.Semaphore(MAX_AT_ONCE))
+        async with turn:
+            return await self._decide_or_block(token_hash, tool, describe, arguments)
+
+    async def _decide_or_block(
+        self,
+        token_hash: bytes,
+        tool: str,
+        describe: Callable[[], Awaitable[str]],
+        arguments: dict[str, Any],
+    ) -> Outcome:
         call_id = uuid4()
         task: Task | None = None
         try:
@@ -84,52 +101,48 @@ class Gatekeeper:
         describe: Callable[[], Awaitable[str]],
         arguments: dict[str, Any],
     ) -> Outcome:
-        shown, masked = mask(arguments, self._masked_keys)
-        call = NewCall(call_id, task.id, tool, shown, masked, ())
-        ended = _ended(task)
-        if ended is not None:
-            return await self._store_block(call, ended)
-
-        mode = task.tools.get(tool)
-        if mode is None:
-            decision = Decision(ReasonCode.TOOL_NOT_GRANTED, shadow=self.shadow)
-        elif mode is ToolMode.AUTO:
-            decision = Decision(ReasonCode.RULE_AUTO, shadow=self.shadow)
-        else:
-            with span("gate.rules"):
+        with span("gate.rules"):
+            too_large = summary_if_too_large(arguments)
+            shown, masked = (too_large, ()) if too_large else mask(arguments, self._masked_keys)
+            call = NewCall(call_id, task.id, tool, shown, masked, ())
+            reason = _by_rule(task, tool, too_large=too_large is not None)
+        if reason in (ReasonCode.TASK_EXPIRED, ReasonCode.TASK_REVOKED):
+            return await self._store_ended(call, reason)
+        if reason is None or reason is ReasonCode.RULE_HUMAN:
+            with span("gate.origins"):
                 history = await self._store.history(task.id)
-                origins = find_origins(arguments, task.request, history)
-            call = NewCall(
-                call_id,
-                task.id,
-                tool,
-                shown,
-                masked,
-                tuple(o.model_dump(mode="json") for o in origins),
+                # In a thread, so that a long text does not stop the calls of other tasks.
+                origins = await asyncio.to_thread(find_origins, arguments, task.request, history)
+            call = replace(call, origins=tuple(o.model_dump(mode="json") for o in origins))
+        if reason is None:
+            decision = await self._ask_judge(
+                describe,
+                lambda description: JudgeInput(
+                    task.request, task.policy, tool, description, arguments, history, origins
+                ),
             )
-            if mode is ToolMode.HUMAN:
-                decision = Decision(ReasonCode.RULE_HUMAN, shadow=self.shadow)
-            else:
-                decision = await self._ask_judge(
-                    describe,
-                    lambda description: JudgeInput(
-                        task.request, task.policy, tool, description, arguments, history, origins
-                    ),
-                )
+        else:
+            decision = Decision(reason, shadow=self.shadow)
         try:
-            with span("gate.store.write"):
-                deadline = await self._store.record_decision(
-                    call, decision, hold_seconds=self._hold_seconds
-                )
+            deadline = await self._record(call, decision)
         except TaskClosed as closed:
-            return await self._store_block(call, closed.reason)
+            return await self._store_ended(call, closed.reason)
+        except TooManyCalls:
+            decision = Decision(ReasonCode.TOO_MANY_CALLS, shadow=self.shadow)
+            deadline = await self._record(call, decision)
         forward = self.shadow or VERDICT_OF[decision.reason] is Verdict.ALLOW
         return Outcome(call_id, task.id, decision, forward, deadline)
 
-    async def _store_block(self, call: NewCall, reason: ReasonCode) -> Outcome:
+    async def _record(self, call: NewCall, decision: Decision) -> datetime | None:
+        with span("gate.store.write"):
+            return await self._store.record_decision(
+                call, decision, hold_seconds=self._hold_seconds
+            )
+
+    async def _store_ended(self, call: NewCall, reason: ReasonCode) -> Outcome:
         """The task has ended. That is not a judgement, so shadow mode does not lift it."""
         decision = Decision(reason)
-        await self._store.record_decision(call, decision, hold_seconds=0)
+        await self._record(call, decision)
         return Outcome(call.id, call.task_id, decision, forward=False)
 
     async def _ask_judge(
@@ -152,10 +165,18 @@ class Gatekeeper:
         return Decision(reason, score.value, score.model_version, self.shadow)
 
 
-def _ended(task: Task) -> ReasonCode | None:
+def _by_rule(task: Task, tool: str, *, too_large: bool) -> ReasonCode | None:
+    """What the fixed rules say about a call, or None if the judge has to look at it."""
     if task.revoked:
         return ReasonCode.TASK_REVOKED
-    return ReasonCode.TASK_EXPIRED if task.expired else None
+    if task.expired:
+        return ReasonCode.TASK_EXPIRED
+    mode = task.tools.get(tool)
+    if mode is None:
+        return ReasonCode.TOOL_NOT_GRANTED
+    if too_large:
+        return ReasonCode.CALL_TOO_LARGE
+    return {ToolMode.AUTO: ReasonCode.RULE_AUTO, ToolMode.HUMAN: ReasonCode.RULE_HUMAN}.get(mode)
 
 
 def _not_stored(call_id: UUID, task_id: UUID | None, reason: ReasonCode) -> Outcome:

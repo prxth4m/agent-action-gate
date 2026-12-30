@@ -1,4 +1,4 @@
-"""GET /v1/approvals and POST /v1/approvals/{id}, for the approver."""
+"""GET /v1/approvals, GET and POST /v1/approvals/{id}, for the approver."""
 
 import math
 from typing import Any
@@ -37,6 +37,13 @@ def approval_routes(store: Store, keys: Keys) -> list[Route]:
         rows, total = await store.held_calls(MAX_LISTED)
         return answer(HeldCallList(approvals=tuple(map(_held_call, rows)), total=total))
 
+    async def show(request: Request) -> Response:
+        require(request, keys, Role.APPROVER)
+        row = await store.held_call(path_id(request))
+        if row is None:
+            raise ApiError(ErrorCode.NOT_FOUND, "No waiting call has this id.")
+        return answer(_held_call(row))
+
     async def give_answer(request: Request) -> Response:
         require(request, keys, Role.APPROVER)
         call_id = path_id(request)
@@ -57,6 +64,7 @@ def approval_routes(store: Store, keys: Keys) -> list[Route]:
 
     return [
         Route("/v1/approvals", held, methods=["GET"]),
+        Route("/v1/approvals/{id}", show, methods=["GET"]),
         Route("/v1/approvals/{id}", give_answer, methods=["POST"]),
     ]
 

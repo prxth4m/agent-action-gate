@@ -43,7 +43,8 @@ class PastCall:
     id: UUID
     seq: int
     tool: str
-    arguments: dict[str, Any]
+    arguments: dict[str, Any] | None
+    """None if the arguments of later calls already fill the history."""
     result_excerpt: str | None
 
 

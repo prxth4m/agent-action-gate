@@ -16,6 +16,8 @@ from gate.display import visible
         ("a\ufe0fb\u3164c\U000e0100", r"a\ufe0fb\u3164c\U000e0100"),
         ("\ud800", r"\ud800"),
         (r"\x1b", r"\\x1b"),
+        ("to \u05d0\u0627 1", r"to \u05d0\u0627 1"),
+        ("e" + "\u0301" * 4, "e\u0301\u0301" + r"\u0301\u0301"),
     ],
 )
 def test_hidden_characters_become_visible_text(text: str, shown: str) -> None:

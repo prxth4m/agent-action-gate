@@ -130,6 +130,79 @@ async def test_a_task_that_ends_during_the_decision_is_blocked(store: Store, dat
     assert len(entries(database)) == 1
 
 
+# --- limits ---------------------------------------------------------------------------------------
+
+
+def nested(depth: int) -> Any:
+    value: Any = 1
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
+@pytest.mark.parametrize(
+    "value", ["x" * 70_000, list(range(201)), [[]] * 201, nested(40), nested(100_000)]
+)
+@pytest.mark.parametrize("tool", ["read", "pay", "delete"])
+async def test_a_call_that_is_too_large_is_blocked_and_not_stored(
+    store: Store, database: str, tool: str, value: Any
+) -> None:
+    await add_task(store)
+    judge = FakeJudge(0.0)
+    gatekeeper = Gatekeeper(store, judge=judge, thresholds=THRESHOLDS)
+    outcome = await call(gatekeeper, tool, value=value)
+    assert (outcome.decision.reason, outcome.forward) == (ReasonCode.CALL_TOO_LARGE, False)
+    assert judge.seen == []
+    [entry] = entries(database)
+    assert "left_out" in entry["args_json"]
+    assert len(entry["args_json"]) < 200
+    shadow = await call(Gatekeeper(store, shadow=True), tool, value=value)
+    assert (shadow.decision.reason, shadow.forward) == (ReasonCode.CALL_TOO_LARGE, True)
+    assert (await verify(database)).problem is None
+
+
+async def test_the_largest_allowed_call_is_decided_quickly(store: Store) -> None:
+    await add_task(store)
+    values = {"many": list(range(150)), "deep": nested(31), "long": "a1-" * 21_000}
+    async with asyncio.timeout(2):
+        outcome = await call(Gatekeeper(store), "delete", **values)
+    assert outcome.decision.reason is ReasonCode.RULE_HUMAN
+
+
+@pytest.mark.parametrize("shadow", [False, True])
+async def test_too_many_calls_are_blocked(
+    store: Store, database: str, monkeypatch: pytest.MonkeyPatch, shadow: bool
+) -> None:
+    monkeypatch.setattr("gate.store.store.MAX_CALLS", 2)
+    await add_task(store)
+    gatekeeper = Gatekeeper(store, shadow=shadow)
+    outcomes = [await call(gatekeeper, "read") for _ in range(4)]
+    allowed, over = ReasonCode.RULE_AUTO, ReasonCode.TOO_MANY_CALLS
+    assert [o.decision.reason for o in outcomes] == [allowed, allowed, over, over]
+    assert [o.forward for o in outcomes] == [True, True, shadow, shadow]
+    assert len(entries(database)) == 4
+
+
+async def test_calls_of_one_task_do_not_queue_in_front_of_others(store: Store) -> None:
+    at_once = most = 0
+    original = store.task_by_token
+
+    async def counted(token_hash: bytes) -> Any:
+        nonlocal at_once, most
+        at_once += 1
+        most = max(most, at_once)
+        await asyncio.sleep(0.01)
+        at_once -= 1
+        return await original(token_hash)
+
+    store.task_by_token = counted  # type: ignore[method-assign]
+    await add_task(store)
+    gatekeeper = Gatekeeper(store)
+    outcomes = await asyncio.gather(*(call(gatekeeper, "read") for _ in range(50)))
+    assert all(outcome.forward for outcome in outcomes)
+    assert most == 10
+
+
 # --- failing closed -------------------------------------------------------------------------------
 
 

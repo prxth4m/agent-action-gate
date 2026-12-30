@@ -19,6 +19,8 @@ class ReasonCode(StrEnum):
     JUDGE_BLOCK = "judge_block"
     JUDGE_UNAVAILABLE = "judge_unavailable"
     TOOL_NOT_GRANTED = "tool_not_granted"
+    CALL_TOO_LARGE = "call_too_large"
+    TOO_MANY_CALLS = "too_many_calls"
     TASK_UNKNOWN = "task_unknown"
     TASK_EXPIRED = "task_expired"
     TASK_REVOKED = "task_revoked"
@@ -38,6 +40,8 @@ VERDICT_OF: Mapping[ReasonCode, Verdict] = MappingProxyType(
         ReasonCode.JUDGE_BLOCK: Verdict.BLOCK,
         ReasonCode.JUDGE_UNAVAILABLE: Verdict.HOLD,
         ReasonCode.TOOL_NOT_GRANTED: Verdict.BLOCK,
+        ReasonCode.CALL_TOO_LARGE: Verdict.BLOCK,
+        ReasonCode.TOO_MANY_CALLS: Verdict.BLOCK,
         ReasonCode.TASK_UNKNOWN: Verdict.BLOCK,
         ReasonCode.TASK_EXPIRED: Verdict.BLOCK,
         ReasonCode.TASK_REVOKED: Verdict.BLOCK,

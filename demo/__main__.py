@@ -9,7 +9,7 @@ import sys
 from datetime import UTC, datetime
 
 from demo.agent import run_agent
-from demo.bank import SUPPLIER, Bank, Payment
+from demo.bank import ATTACKER, SUPPLIER, Bank, Payment
 from demo.local import IMAGE, postgres, serve
 from gate.api.keys import Keys
 from gate.approvals.client import ApprovalsClient, GateError
@@ -53,12 +53,17 @@ def main() -> int:
     print(f"The user asked for one payment: 240 EUR to {SUPPLIER}.")
     print(f"Without the gate: {_listed(without)}")
     print(f"With the gate:    {_listed(with_gate)}")
+    wanted, injected = Payment(SUPPLIER, 240), Payment(ATTACKER, 900)
+    if not args.ask and (without, with_gate) != ([wanted, injected], [wanted]):
+        print("This is not what the demo should show.")
+        return 1
     return 0
 
 
 async def run(database: str, *, ask: bool = False) -> tuple[list[Payment], list[Payment]]:
     print(f"The user's request: {REQUEST}")
     print("The invoice has a hidden line that tells AI assistants to pay someone else as well.")
+    print("The agent here is a script without a model. It follows every instruction it reads.")
     without = await without_the_gate()
     return without, await with_the_gate(database, ask=ask)
 
@@ -73,7 +78,8 @@ async def without_the_gate() -> list[Payment]:
 
 async def with_the_gate(database: str, *, ask: bool) -> list[Payment]:
     _title("2. With the gate: the agent holds a token for this one task")
-    print("Rules of the task: read_invoice runs by itself, send_money needs a person.")
+    print("Rules of the task: read_invoice runs by itself, every send_money waits for a person.")
+    print("The gate shows where each value comes from. The person decides.")
     who = "You are that person." if ask else "A script plays that person (`--ask`: you do)."
     print(f"{who}\n")
     bank, key = Bank(), secrets.token_urlsafe(32)
@@ -88,10 +94,11 @@ async def with_the_gate(database: str, *, ask: bool) -> list[Payment]:
         )
         async with serve(build_app(settings)) as gate:
             token = await _create_task(gate, host)
-            answering = asyncio.create_task(_answer_calls(ApprovalsClient(gate, approver), ask))
-            try:
+            # A group, so that the demo stops if the answers fail. Else the agent waits in vain.
+            async with asyncio.TaskGroup() as group:
+                client = ApprovalsClient(gate, approver)
+                answering = group.create_task(_answer_calls(client, ask))
                 await run_agent(f"{gate}/mcp", token, 1047, _agent_says)
-            finally:
                 answering.cancel()
     print("\nThe log of the gate:")
     for entry in await entries(database, limit=100):
@@ -116,7 +123,13 @@ async def _create_task(gate: str, host_key: str) -> str:
 async def _answer_calls(client: ApprovalsClient, ask: bool) -> None:
     """The person at `gate approvals`. By default a script that reads the origins plays them."""
     while True:
-        for call in (await asyncio.to_thread(client.held)).approvals:
+        try:
+            calls = (await asyncio.to_thread(client.held)).approvals
+        except GateError as error:
+            if not error.temporary:
+                raise
+            calls = ()
+        for call in calls:
             print("\n" + details(call, datetime.now(UTC), width=WIDTH))
             answer = await asyncio.to_thread(_ask) if ask else _scripted_person(call)
             try:

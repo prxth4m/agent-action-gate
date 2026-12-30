@@ -22,6 +22,12 @@ def register(subparsers: Any) -> None:
         required=True
     )
     verify = audit.add_parser("verify", help="show whether the log was changed")
+    verify.add_argument(
+        "--head",
+        nargs=2,
+        metavar=("ENTRY", "HASH"),
+        help="an earlier output of `gate audit head`; finds a log that was rebuilt or cut short",
+    )
     verify.set_defaults(run=_run(_verify))
     head = audit.add_parser("head", help="print the last hash, to be kept somewhere else")
     head.set_defaults(run=_run(_head))
@@ -58,7 +64,12 @@ async def _init(dsn: str, args: argparse.Namespace) -> int:
 async def _verify(dsn: str, args: argparse.Namespace) -> int:
     from gate.store.audit import verify
 
-    result = await verify(dsn)
+    try:
+        saved = (int(args.head[0]), bytes.fromhex(args.head[1])) if args.head else None
+    except ValueError:
+        print("--head needs an entry number and a hash, as `gate audit head` prints them.")
+        return 2
+    result = await verify(dsn, saved)
     if result.problem is None:
         print(f"OK: {result.entries} entries, last hash {result.head.hex()}")
         return 0

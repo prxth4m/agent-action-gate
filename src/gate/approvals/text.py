@@ -9,8 +9,8 @@ from collections.abc import Iterator
 from datetime import UTC, datetime
 from typing import Any
 
-from gate.contracts import HeldCall, Origin, RequestOrigin, ToolOutputOrigin
-from gate.display import visible
+from gate.contracts import HeldCall, Origin, RequestOrigin, ToolOutputOrigin, UnknownOrigin
+from gate.display import by_cells, visible
 from gate.origin.pointer import child
 
 VALUE_LIMIT = 2000
@@ -40,10 +40,11 @@ def details(call: HeldCall, now: datetime, *, width: int, full: bool = False) ->
     ]
     origins = {origin.path: origin for origin in call.origins}
     for number, (path, value) in enumerate(_values(call.arguments), 1):
+        source = f"This value is {_source(origins.get(path))}"
         if path in call.masked:
-            source = "hidden here because it looks like a secret; the real value is sent"
-        else:
-            source = _source(origins.get(path))
+            inside = [o for at, o in origins.items() if at == path or at.startswith(path + "/")]
+            source = "Hidden because it looks like a secret. The real value is sent. It is "
+            source += _source(max(inside, key=_doubt, default=None))
         # Shortened one by one, so that a long name cannot push the value out of sight.
         shown = f"{visible(path, limit)} = {_literal(value, limit)}"
         lines += [f"  {number}. {source}", *_barred(shown, width)]
@@ -70,17 +71,28 @@ def _literal(value: Any, limit: int | None) -> str:
 def _source(origin: Origin | None) -> str:
     match origin:
         case RequestOrigin():
-            return "from the user's request"
+            return "in the user's request"
         case ToolOutputOrigin():
             tool = visible(origin.tool, NAME_LIMIT)
-            return f"NOT in the request, found in the output of {tool} (call {origin.call_id})"
+            return f"NOT in the request, but in the output of {tool} (call {origin.call_id})"
         case _:
-            return "NOT found in the request or in any tool output"
+            return "NOT in the request, and not in the stored part of earlier outputs"
+
+
+def _doubt(origin: Origin) -> int:
+    return [RequestOrigin, UnknownOrigin, ToolOutputOrigin].index(type(origin))
 
 
 def _barred(text: str, width: int) -> list[str]:
     room = max(width - len(BAR), 20)
-    return [BAR + text[start : start + room] for start in range(0, len(text) or 1, room)]
+    lines, used = [BAR], 0
+    for char, cells in by_cells(text):
+        if used + cells > room:
+            lines.append(BAR)
+            used = 0
+        lines[-1] += char
+        used += cells
+    return lines
 
 
 def _seconds_left(call: HeldCall, now: datetime) -> int:

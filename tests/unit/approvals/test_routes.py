@@ -63,6 +63,20 @@ async def test_a_held_call_is_listed_with_request_arguments_and_origins(
     assert listed["reason"] == "rule_human"
 
 
+async def test_a_held_call_can_be_read_by_its_id(store: Store, client: httpx2.AsyncClient) -> None:
+    call_id = await hold(store, amount=5)
+    await hold(store)
+    answer = await client.get(f"/v1/approvals/{call_id}")
+    assert answer.status_code == 200
+    [listed] = [
+        c for c in (await client.get("/v1/approvals")).json()["approvals"] if c["arguments"]
+    ]
+    assert answer.json() == listed
+    await give(client, call_id, "deny")
+    for gone in (call_id, uuid4()):
+        assert (await client.get(f"/v1/approvals/{gone}")).status_code == 404
+
+
 @pytest.mark.parametrize(("word", "opposite"), [("approve", "deny"), ("deny", "approve")])
 async def test_an_answer_can_be_repeated_but_not_changed(
     store: Store, client: httpx2.AsyncClient, word: str, opposite: str
@@ -132,6 +146,7 @@ async def test_only_the_approver_may_look_and_answer(
     if key:
         client.headers["authorization"] = f"Bearer {key}"
     assert (await client.get("/v1/approvals")).status_code == status
+    assert (await client.get(f"/v1/approvals/{call_id}")).status_code == status
     assert (await give(client, call_id, "approve"))[0] == status
     held, _ = await store.held_calls(10)
     assert [row.call_id for row in held] == [call_id]

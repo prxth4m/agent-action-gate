@@ -1,4 +1,4 @@
-"""The two approval endpoints, as seen by the command-line tool."""
+"""The approval endpoints, as seen by the command-line tool."""
 
 import urllib.error
 import urllib.request
@@ -50,14 +50,7 @@ class ApprovalsClient:
         return self._send("GET", "/v1/approvals?status=open", None, HeldCallList)
 
     def find(self, call_id: UUID) -> HeldCall:
-        held = self.held()
-        for call in held.approvals:
-            if call.id == call_id:
-                return call
-        hint = ""
-        if held.total > len(held.approvals):
-            hint = f" Only the {len(held.approvals)} most urgent of {held.total} can be shown."
-        raise GateError(f"No waiting call has the id {call_id}.{hint}")
+        return self._send("GET", f"/v1/approvals/{call_id}", None, HeldCall)
 
     def answer(self, call_id: UUID, answer: Answer) -> ApprovalAnswered:
         body = ApprovalAnswer(answer=answer)

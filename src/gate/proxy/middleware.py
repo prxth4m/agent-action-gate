@@ -5,6 +5,7 @@ import json
 import logging
 import time
 from collections.abc import Coroutine, Sequence
+from contextlib import suppress
 from typing import Any
 from uuid import UUID
 
@@ -40,6 +41,8 @@ META_KEYS = frozenset({"progressToken", "traceparent", "tracestate"})
 MESSAGES = {
     ReasonCode.JUDGE_BLOCK: "This call does not fit the task and was not made.",
     ReasonCode.TOOL_NOT_GRANTED: "This task may not use this tool.",
+    ReasonCode.CALL_TOO_LARGE: "The arguments are too large or too deeply nested for the gate.",
+    ReasonCode.TOO_MANY_CALLS: "This task has too many calls, or too many that wait for a person.",
     ReasonCode.TASK_UNKNOWN: "The task token is not valid.",
     ReasonCode.TASK_EXPIRED: "The task has expired. Its token no longer works.",
     ReasonCode.TASK_REVOKED: "The task was revoked. Its token no longer works.",
@@ -116,7 +119,6 @@ class GateMiddleware(Middleware):
         context: MiddlewareContext[mt.CallToolRequestParams],
         call_next: CallNext[mt.CallToolRequestParams, ToolResult],
     ) -> ToolResult:
-        start = time.perf_counter()
         tool, arguments = _tool_name(context.message), context.message.arguments or {}
         with span("gate.call", root=True) as current:
             outcome = await self._decide(tool, arguments, context)
@@ -128,15 +130,10 @@ class GateMiddleware(Middleware):
                     "gate.shadow": outcome.decision.shadow,
                 }
             )
-            seconds = time.perf_counter() - start
-            self._metrics.decided(outcome, seconds)
-            _log(outcome, tool, seconds)
             if outcome.deadline is not None:
                 with span("gate.wait") as waiting:
                     reason = await self._wait(outcome.call_id)
                     waiting.set_attribute("gate.reason", reason)
-                self._metrics.answered(reason)
-                _log_answer(outcome.call_id, reason)
             elif not outcome.forward:
                 reason = outcome.decision.reason
             else:
@@ -158,7 +155,16 @@ class GateMiddleware(Middleware):
             found = await server.get_tool(tool) if server else None
             return (found and found.description) or ""
 
-        deciding = self._spawn(self._gatekeeper.decide(_token_hash(), tool, describe, arguments))
+        async def decide() -> Outcome:
+            start = time.perf_counter()
+            outcome = await self._gatekeeper.decide(token_hash, tool, describe, arguments)
+            seconds = time.perf_counter() - start
+            self._metrics.decided(outcome, seconds)
+            _log(outcome, tool, seconds)
+            return outcome
+
+        token_hash = _token_hash()
+        deciding = self._spawn(decide())
         try:
             return await asyncio.shield(deciding)
         except asyncio.CancelledError:
@@ -167,29 +173,43 @@ class GateMiddleware(Middleware):
                 outcome = await deciding
                 if outcome.forward or outcome.deadline is not None:
                     await self._store.abandon(outcome.call_id)
+                if outcome.deadline is not None:
+                    self._answered(outcome.call_id, ReasonCode.CLIENT_GONE)
 
             self._spawn(clean_up())
             raise
 
     async def _wait(self, call_id: UUID) -> ReasonCode:
         """Wait for a person. `approval_granted` means that this gate has claimed the call."""
+        reason = ReasonCode.CLIENT_GONE  # unless something else comes first
+        try:
+            reason = await self._wait_and_claim(call_id)
+            return reason
+        except asyncio.CancelledError:
+            self._spawn(self._store.abandon(call_id))
+            raise
+        finally:
+            self._answered(call_id, reason)
+
+    async def _wait_and_claim(self, call_id: UUID) -> ReasonCode:
         try:
             reason = await self._waiting.wait(call_id, self._hold_seconds)
             if reason is ReasonCode.APPROVAL_GRANTED:
                 if await _client_has_left():
                     reason = ReasonCode.CLIENT_GONE
                 elif not await self._store.claim_approved(call_id):
-                    # Between the approval and now, only revoking the task takes a call away.
-                    return ReasonCode.TASK_REVOKED
+                    return await self._store.why_lost(call_id)
             if reason in (ReasonCode.CLIENT_GONE, ReasonCode.STORE_UNAVAILABLE):
                 await self._store.abandon(call_id)
             return reason
         except StoreUnavailable:
             self._spawn(self._store.abandon(call_id))
             return ReasonCode.STORE_UNAVAILABLE
-        except asyncio.CancelledError:
-            self._spawn(self._store.abandon(call_id))
-            raise
+
+    def _answered(self, call_id: UUID, reason: ReasonCode) -> None:
+        self._metrics.answered(reason)
+        line = {"event": "answer", "call_id": str(call_id), "reason": reason}
+        decisions.info(json.dumps(line))
 
     async def _forward(
         self,
@@ -281,9 +301,15 @@ def _text_of(result: ToolResult) -> str:
         block.text if isinstance(block, mt.TextContent) else f"[{block.type}]"
         for block in result.content
     ]
-    if not parts and result.structured_content is not None:
-        parts.append(json.dumps(result.structured_content, ensure_ascii=False))
-    return "\n".join(parts)
+    text = "\n".join(parts)
+    structured = result.structured_content
+    if structured is None or structured == {"result": text}:
+        return text
+    with suppress(ValueError, RecursionError):  # most tools send the same data twice
+        same = json.loads(text)
+        if structured in (same, {"result": same}):
+            return text
+    return "\n".join([*parts, json.dumps(structured, ensure_ascii=False)])
 
 
 def _log(outcome: Outcome, tool: str, seconds: float) -> None:
@@ -299,9 +325,4 @@ def _log(outcome: Outcome, tool: str, seconds: float) -> None:
         "shadow": decision.shadow,
         "ms": round(seconds * 1000, 1),
     }
-    decisions.info(json.dumps(line))
-
-
-def _log_answer(call_id: UUID, reason: ReasonCode) -> None:
-    line = {"event": "answer", "call_id": str(call_id), "reason": reason}
     decisions.info(json.dumps(line))

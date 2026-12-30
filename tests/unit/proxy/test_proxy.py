@@ -1,6 +1,7 @@
 """The proxy over real HTTP: agent, gate, database and tool server."""
 
 import asyncio
+import io
 import json
 import logging
 from typing import Any
@@ -9,8 +10,12 @@ from uuid import UUID
 import httpx2
 import psycopg
 import pytest
+from fastmcp import Client
+from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
+from fastmcp.tools import ToolResult
 from mcp.shared.exceptions import MCPError
+from mcp_types import InputRequiredResult
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -19,8 +24,9 @@ import gate.proxy.middleware
 import gate.tracing
 from demo.local import serve
 from gate.approvals.waiting import Waiting
-from gate.contracts import ReasonCode, ToolMode
-from gate.decide import Gatekeeper
+from gate.contracts import HeldCallList, ReasonCode, ToolMode
+from gate.decide import Gatekeeper, JudgeInput, Score, Thresholds
+from gate.logs import configure_logs
 from gate.proxy.app import build_app
 from gate.store.store import Store
 from tests.unit.servers import (
@@ -345,6 +351,116 @@ async def test_hanging_up_during_the_decision_forwards_nothing(
     assert tools.calls == []
 
 
+async def test_a_task_that_floods_the_gate_does_not_hide_the_call_of_another(
+    database: str, store: Store
+) -> None:
+    tools = ToolServer()
+    async with gate_for(tools, database) as gate:
+        _, noisy = await new_task(gate, TOOLS)
+        _, quiet = await new_task(gate, TOOLS)
+        async with agent(gate, noisy) as flood, agent(gate, quiet) as client:
+            calls = [
+                asyncio.create_task(flood.call_tool("pay", {"to": "eve", "amount": number}))
+                for number in range(150)
+            ]
+            await until(lambda: len(rows(database)) == 150, 30)
+            waiting = asyncio.create_task(client.call_tool("pay", {"to": "Acme", "amount": 5}))
+            await until(lambda: len(rows(database)) == 151)
+            listed = HeldCallList.model_validate_json(
+                (await approvals(gate, "GET", "/v1/approvals")).content
+            ).approvals
+            assert len(listed) == 21
+            [wanted] = [call for call in listed if call.arguments["to"] == "Acme"]
+            await approvals(gate, "POST", f"/v1/approvals/{wanted.id}", {"answer": "approve"})
+            assert (await waiting).data == "paid 5"
+            for call in listed:
+                await store.answer(call.id, ReasonCode.APPROVAL_DENIED)
+            errors = [str(e) for e in await asyncio.gather(*calls, return_exceptions=True)]
+    assert sum(error.startswith("too_many_calls: ") for error in errors) == 130
+    assert tools.calls == [("pay", {"to": "Acme", "amount": 5})]
+
+
+async def approvals(
+    gate: str, method: str, path: str, body: dict[str, str] | None = None
+) -> httpx2.Response:
+    async with httpx2.AsyncClient() as http:
+        key = {"Authorization": f"Bearer {APPROVER_KEY}"}
+        return await http.request(method, gate + path, json=body, headers=key)
+
+
+@pytest.mark.parametrize("mode", ["auto", "legacy"])
+async def test_a_tool_that_asks_for_input_gets_the_call_once(database: str, mode: Any) -> None:
+    tools = ToolServer()
+
+    @tools.mcp.tool
+    def asks() -> str | InputRequiredResult:
+        tools.calls.append(("asks", {}))
+        return InputRequiredResult(request_state="again")
+
+    async with gate_for(tools, database) as gate:
+        _, token = await new_task(gate, {"asks": "auto"})
+        transport = StreamableHttpTransport(f"{gate}/mcp", auth=token)
+        async with Client(transport, mode=mode) as client:
+            with pytest.raises(ToolError):
+                await client.call_tool("asks")
+    assert tools.calls == [("asks", {})]
+    assert rows(database)[0]["forward_state"] in ("failed", "unknown")
+
+
+async def test_data_that_only_the_structured_part_holds_is_remembered(database: str) -> None:
+    tools = ToolServer()
+
+    @tools.mcp.tool
+    def two_parts() -> ToolResult:
+        return ToolResult(content="see data", structured_content={"iban": "DE89370400440532013000"})
+
+    @tools.mcp.tool
+    def same_twice() -> dict[str, int]:
+        return {"total": 5}
+
+    async with gate_for(tools, database) as gate:
+        _, token = await new_task(gate, {"two_parts": "auto", "same_twice": "auto"})
+        async with agent(gate, token) as client:
+            await client.call_tool("two_parts")
+            await client.call_tool("same_twice")
+    first, second = (row["result_excerpt"] for row in rows(database))
+    assert first == 'see data\n{"iban": "DE89370400440532013000"}'
+    assert json.loads(second) == {"total": 5}
+
+
+async def test_no_log_line_quotes_a_tool_server_or_an_agent(
+    database: str, capfd: pytest.CaptureFixture[str]
+) -> None:
+    tools = ToolServer()
+
+    @tools.mcp.tool
+    def refuses(note: str) -> str:
+        raise MCPError(-32000, f"cannot handle {note}")
+
+    loggers = [logging.getLogger(), *map(logging.getLogger, logging.root.manager.loggerDict)]
+    before = [(item, item.handlers[:], item.level, item.propagate) for item in loggers]
+    stream = io.StringIO()
+    try:
+        configure_logs(stream)
+        logging.getLogger("fastmcp.server.server").error("quotes %s", "SECRET-VALUE")
+        async with gate_for(tools, database) as gate:
+            _, token = await new_task(gate, {"refuses": "auto"})
+            async with agent(gate, token) as client:
+                with pytest.raises((ToolError, MCPError)):
+                    await client.call_tool("refuses", {"note": "SECRET-VALUE"})
+                with pytest.raises((ToolError, MCPError)):
+                    await client.call_tool("refuses", {"note": {"SECRET-VALUE": 1}})
+    finally:
+        for item, handlers, level, propagate in before:
+            item.handlers[:], item.propagate = handlers, propagate
+            item.setLevel(level)
+    lines = stream.getvalue().splitlines()
+    assert any(line.startswith("ERROR in fastmcp.server.server, line ") for line in lines)
+    assert any('"event": "decision"' in line for line in lines)
+    assert "SECRET-VALUE" not in stream.getvalue()
+    assert capfd.readouterr() == ("", "")  # FastMCP has an output of its own
+
+
 async def test_a_failing_tool_is_recorded_as_failed(database: str) -> None:
     async with gate_for(ToolServer(), database) as gate:
         _, token = await new_task(gate, TOOLS)
@@ -430,10 +546,12 @@ async def test_each_call_has_one_trace_without_argument_values(
     provider.add_span_processor(SimpleSpanProcessor(exporter))
     monkeypatch.setattr(gate.tracing, "_tracer", provider.get_tracer("test"))
     caplog.set_level(logging.DEBUG)
-    async with gate_for(ToolServer(), database) as address:
-        _, token = await new_task(address, TOOLS)
+    parts = {"judge": Allows(), "thresholds": Thresholds(allow=0.2, block=0.8)}
+    async with gate_for(ToolServer(), database, **parts) as address:
+        _, token = await new_task(address, TOOLS | {"note": "judge"})
         async with agent(address, token) as client:
             await client.call_tool("read_inbox")
+            await client.call_tool("note", {"number": 77123})
             with pytest.raises(ToolError):
                 await client.call_tool("other", {"to": "SECRET-VALUE"})
             calling = asyncio.create_task(
@@ -449,9 +567,10 @@ async def test_each_call_has_one_trace_without_argument_values(
     store_spans = ["gate.store.read", "gate.store.write"]
     assert names == sorted(
         [
-            ["gate.call", "gate.forward", *store_spans],
-            ["gate.call", *store_spans],
-            ["gate.call", "gate.forward", "gate.rules", *store_spans, "gate.wait"],
+            ["gate.call", "gate.forward", "gate.rules", *store_spans],
+            ["gate.call", "gate.rules", *store_spans],
+            ["gate.call", "gate.forward", "gate.origins", "gate.rules", *store_spans, "gate.wait"],
+            ["gate.call", "gate.forward", "gate.judge", "gate.origins", "gate.rules", *store_spans],
         ]
     )
     everything = "".join(item.to_json() for item in exporter.get_finished_spans())
@@ -463,9 +582,12 @@ async def test_each_call_has_one_trace_without_argument_values(
         assert token not in text
 
 
-async def test_the_judge_gets_the_description_of_the_tool(database: str) -> None:
-    from gate.decide import JudgeInput, Score, Thresholds
+class Allows:
+    async def score(self, call: JudgeInput) -> Score:
+        return Score(0.0, "fake")
 
+
+async def test_the_judge_gets_the_description_of_the_tool(database: str) -> None:
     seen: list[JudgeInput] = []
 
     class Allow:

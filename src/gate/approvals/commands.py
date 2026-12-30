@@ -1,4 +1,4 @@
-"""`gate approvals`: a thin client of the two approval endpoints, without rules of its own."""
+"""`gate approvals`: a thin client of the approval endpoints, without rules of its own."""
 
 import argparse
 import getpass

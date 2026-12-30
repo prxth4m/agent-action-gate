@@ -65,7 +65,7 @@ async def test_list_and_show(url: str, store: Store, capsys: pytest.CaptureFixtu
     assert "Pay the May invoice" in out
     assert r'/to = "A\x1b[2Jcme"' in out
     assert await gate_command("show", uuid4()) == 1
-    assert "No waiting call has the id" in capsys.readouterr().err
+    assert "No waiting call has this id" in capsys.readouterr().err
 
 
 @pytest.mark.parametrize(

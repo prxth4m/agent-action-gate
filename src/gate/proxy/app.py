@@ -107,6 +107,8 @@ def _upstream(settings: Settings) -> ProxyClient[StreamableHttpTransport]:
         roots=None,
         sampling_handler=None,
         elicitation_handler=None,
+        # A tool server that asks for input must not get the call a second time.
+        input_required_max_rounds=0,
     )
 
 

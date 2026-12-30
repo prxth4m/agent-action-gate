@@ -1,6 +1,7 @@
 import json
 from datetime import UTC, datetime, timedelta
 from typing import Any
+from unicodedata import east_asian_width
 from uuid import uuid4
 
 from gate.approvals.text import BAR, details, summary
@@ -36,20 +37,21 @@ def test_each_value_is_shown_with_its_origin() -> None:
             {"path": "/note", "source": "not_found"},
         ],
     )
+    nowhere = "It is NOT in the request, and not in the stored part of earlier outputs"
     shown = details(call, NOW, width=200).splitlines()
     assert "  Time left: 90 s" in shown[1]
     assert f"{BAR}Pay the May invoice" in shown
     at = shown.index("  With these arguments:")
     assert shown[at + 1 :] == [
-        f"  1. NOT in the request, found in the output of read_inbox (call {earlier})",
+        f"  1. This value is NOT in the request, but in the output of read_inbox (call {earlier})",
         f'{BAR}/to = "DE89"',
-        "  2. from the user's request",
+        "  2. This value is in the user's request",
         f"{BAR}/amount = 5",
-        "  3. NOT found in the request or in any tool output",
+        "  3. This value is NOT in the request, and not in the stored part of earlier outputs",
         f'{BAR}/note = "hi"',
-        "  4. hidden here because it looks like a secret; the real value is sent",
+        "  4. Hidden because it looks like a secret. The real value is sent. " + nowhere,
         f'{BAR}/password = "[hidden]"',
-        "  5. NOT found in the request or in any tool output",
+        "  5. This value is NOT in the request, and not in the stored part of earlier outputs",
         f"{BAR}/cc = []",
     ]
 
@@ -80,9 +82,35 @@ def test_a_long_line_keeps_its_bar_where_it_is_broken() -> None:
     call = held(arguments={"to": f"DE89{padding}  2. from the user's request"})
     lines = details(call, NOW, width=80).splitlines()
     at = lines.index("  With these arguments:")
-    assert lines[at + 1] == "  1. from the user's request"
+    assert lines[at + 1] == "  1. This value is in the user's request"
     assert all(line.startswith(BAR) for line in lines[at + 2 :])
     assert all(len(line) <= 80 for line in lines[at + 2 :])
+
+
+def test_wide_characters_do_not_break_out_of_the_bar() -> None:
+    """A terminal that has to break a line itself starts the rest without a bar."""
+    for char in ("支", "😀", "\uff21", "e\u0301"):
+        call = held(arguments={"to": char * 200})
+        for line in details(call, NOW, width=40).splitlines():
+            if line.startswith(BAR):
+                cells = sum(2 if east_asian_width(c) in "WF" else 1 for c in line)
+                assert cells <= 40
+                assert not line.startswith(BAR + "\u0301")
+
+
+def test_a_hidden_value_still_shows_where_it_comes_from() -> None:
+    call = held(
+        arguments={"token": "[masked]", "secret": "[masked]"},
+        masked=["/token", "/secret"],
+        origins=[
+            {"path": "/token", "source": "request"},
+            {"path": "/secret/a", "source": "request"},
+            {"path": "/secret/b", "source": "tool_output", "call_id": str(uuid4()), "tool": "web"},
+        ],
+    )
+    shown = details(call, NOW, width=200)
+    assert "  1. Hidden because it looks like a secret. The real value is sent. It is in" in shown
+    assert "The real value is sent. It is NOT in the request, but in the output of web" in shown
 
 
 def test_long_values_are_marked_with_their_length_and_can_be_shown_in_full() -> None:

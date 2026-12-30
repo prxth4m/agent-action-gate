@@ -7,10 +7,11 @@ import psycopg
 import pytest
 from psycopg.rows import dict_row
 
+import gate.store.store
 from gate.contracts import ReasonCode
 from gate.store.audit import verify
 from gate.store.records import Decision, ForwardState, NewCall
-from gate.store.store import Store, StoreUnavailable, TaskClosed, excerpt, init_schema
+from gate.store.store import Store, StoreUnavailable, TaskClosed, TooManyCalls, excerpt, init_schema
 from tests.unit.helpers import add_task, decide, new_call
 
 pytestmark = pytest.mark.anyio
@@ -62,6 +63,54 @@ async def test_calls_of_a_task_are_numbered_and_remembered(store: Store) -> None
         (1, {"to": "a", "note": "\x00\ud800"}, "paid\ufffd"),
         (2, {"to": "b"}, None),
     ]
+
+
+async def test_the_history_stays_small(store: Store, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(gate.store.store, "HISTORY_ARGUMENT_BYTES", 250)
+    task_id = await add_task(store)
+    for number in range(4):
+        call_id = await decide(store, task_id, ReasonCode.RULE_AUTO, note=f"{number}" * 100)
+        await store.finish_call(call_id, ForwardState.DONE, f"result {number}")
+    history = await store.history(task_id)
+    assert [call.arguments and call.arguments["note"][0] for call in history] == [
+        *(None, None),
+        *("2", "3"),
+    ]
+    assert [call.result_excerpt for call in history] == [f"result {n}" for n in range(4)]
+
+
+async def test_a_task_can_hold_only_so_many_calls(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gate.store.store, "MAX_HELD", 3)
+    noisy, quiet = await add_task(store), await add_task(store)
+    first, *_ = [await decide(store, noisy, ReasonCode.RULE_HUMAN) for _ in range(3)]
+    with pytest.raises(TooManyCalls):
+        await decide(store, noisy, ReasonCode.JUDGE_HOLD)
+    await decide(store, noisy, ReasonCode.RULE_AUTO)
+    await decide(store, quiet, ReasonCode.RULE_HUMAN)
+    await store.answer(first, DENIED)
+    await decide(store, noisy, ReasonCode.RULE_HUMAN)
+    assert (await store.held_calls(10))[1] == 4
+
+
+async def test_calls_beyond_the_limit_of_a_task_leave_only_small_entries(
+    store: Store, database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gate.store.store, "MAX_CALLS", 2)
+    task_id = await add_task(store)
+    for _ in range(2):
+        await decide(store, task_id, ReasonCode.RULE_AUTO, note="x" * 1000)
+    with pytest.raises(TooManyCalls):
+        await decide(store, task_id, ReasonCode.RULE_AUTO, note="x" * 1000)
+    for reason in (ReasonCode.TOO_MANY_CALLS, ReasonCode.TOOL_NOT_GRANTED):
+        await decide(store, task_id, reason, note="x" * 1000)
+    # In shadow mode nothing is stopped, but the entry stays small as well.
+    shadow = Decision(ReasonCode.TOO_MANY_CALLS, shadow=True)
+    await store.record_decision(new_call(task_id, note="x" * 1000), shadow, hold_seconds=1)
+    sizes = [len(row["args_json"]) for row in rows(database, "SELECT * FROM calls ORDER BY seq")]
+    assert [size > 1000 for size in sizes] == [True, True, False, False, False]
+    assert (await verify(database)).problem is None
 
 
 async def test_an_excerpt_is_cut_at_a_whole_character() -> None:
@@ -302,21 +351,6 @@ async def test_a_blocked_log_stops_decisions_and_the_store_recovers(
     await decide(store, task_id, ReasonCode.RULE_AUTO)
     result = await verify(database)
     assert (result.entries, result.problem) == (1, None)
-
-
-async def test_a_decision_with_an_unclear_end_is_never_counted_as_under_way(
-    store: Store, database: str
-) -> None:
-    """The commit reaches the database, but its confirmation does not reach the gate."""
-    task_id = await add_task(store)
-    lost = {}
-    for name, reason in (("allowed", ReasonCode.RULE_AUTO), ("held", ReasonCode.JUDGE_HOLD)):
-        lost[name] = await decide(store, task_id, reason)
-        store._doubtful.add(lost[name])
-    await store.heartbeat()
-    assert state_of(database, lost["allowed"]) == "not_forwarded"
-    assert state_of(database, lost["held"]) == "blocked"
-    assert not store._doubtful
 
 
 async def test_the_end_of_a_call_is_reported_later_if_the_store_was_down(

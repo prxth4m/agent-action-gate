@@ -68,6 +68,11 @@ async def _fill(database: str) -> None:
         ("UPDATE approvals SET deadline = deadline + interval '1 hour'", 3),
         ("UPDATE approvals SET answer = NULL, answered_at = NULL WHERE decision_seq = 5", 6),
         ("DELETE FROM approvals WHERE decision_seq = 5", 5),
+        ("UPDATE tasks SET expires_at = expires_at + interval '1 day'", 1),
+        ("UPDATE calls SET forward_state = 'blocked' WHERE seq = 1", 1),
+        ("UPDATE calls SET forward_state = 'not_forwarded' WHERE seq = 3", 4),
+        ("UPDATE calls SET forward_state = 'waiting' WHERE seq = 2", 2),
+        ("UPDATE calls SET forward_state = 'done' WHERE seq = 4", 5),
     ],
 )
 async def test_any_change_is_found_at_the_first_broken_entry(
@@ -83,6 +88,26 @@ async def test_any_change_is_found_at_the_first_broken_entry(
     assert result.broken_at == broken_at
 
 
+async def test_the_deadline_of_an_open_call_cannot_be_moved(store: Store, database: str) -> None:
+    await decide(store, await add_task(store), ReasonCode.RULE_HUMAN)
+    assert (await verify(database)).problem is None
+    with psycopg.connect(database) as conn:
+        conn.execute("UPDATE approvals SET deadline = deadline + interval '1 second'")
+    assert (await verify(database)).broken_at == 1
+
+
+async def test_a_saved_head_reveals_a_log_that_was_cut_or_rebuilt(log: str) -> None:
+    whole = await verify(log)
+    saved = (whole.entries, whole.head)
+    assert (await verify(log, saved)).problem is None
+    assert (await verify(log, (6, bytes(32)))).broken_at == 6
+    with psycopg.connect(log) as conn:
+        for query in ("DELETE FROM approvals", "DELETE FROM log", "DELETE FROM calls"):
+            conn.execute(query)
+    assert (await verify(log)).problem is None  # nothing in the database itself shows it
+    assert (await verify(log, saved)).broken_at == 1
+
+
 def test_the_commands(
     log: str, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -96,7 +121,12 @@ def test_the_commands(
     verified = capsys.readouterr().out
     assert verified.startswith("OK: 6 entries, last hash ")
     assert main(["audit", "head"]) == 0
-    assert capsys.readouterr().out == f"6 {verified.split()[-1]}\n"
+    head = capsys.readouterr().out
+    assert head == f"6 {verified.split()[-1]}\n"
+    assert main(["audit", "verify", "--head", *head.split()]) == 0
+    assert main(["audit", "verify", "--head", "6", "00"]) == 1
+    assert main(["audit", "verify", "--head", "six", "00"]) == 2
+    capsys.readouterr()
 
     assert main(["audit", "list", "--json", "--limit", "2"]) == 0
     listed = [json.loads(line) for line in capsys.readouterr().out.splitlines()]
