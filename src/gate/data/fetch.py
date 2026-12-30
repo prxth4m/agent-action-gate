@@ -16,24 +16,28 @@ class ChecksumError(Exception):
 
 
 def fetch(source: Source, file: SourceFile, folder: Path, host: str = HOST) -> Path:
-    """Return the local copy of a file, downloaded only if it is missing or not the expected one."""
-    target = folder / source.revision / file.path
-    if target.is_file() and sha256(target) == file.sha256:
+    """Return the local copy of a data file."""
+    url = f"{host}/datasets/{source.dataset}/resolve/{source.revision}/{file.path}"
+    return download(url, folder / source.revision / file.path, file.sha256)
+
+
+def download(url: str, target: Path, checksum: str) -> Path:
+    """Download a file only if it is missing or not the expected one. Return its path."""
+    if target.is_file() and sha256(target) == checksum:
         return target
     target.parent.mkdir(parents=True, exist_ok=True)
-    url = f"{host}/datasets/{source.dataset}/resolve/{source.revision}/{file.path}"
     # Written beside the target and renamed, so a broken download never looks like a file.
     handle, name = tempfile.mkstemp(dir=target.parent, prefix=".download-")
     part = Path(name)
     try:
         with (
             os.fdopen(handle, "wb") as output,
-            urllib.request.urlopen(url, timeout=TIMEOUT) as answer,  # noqa: S310  fixed host
+            urllib.request.urlopen(url, timeout=TIMEOUT) as answer,  # noqa: S310  fixed hosts
         ):
             shutil.copyfileobj(answer, output)
         found = sha256(part)
-        if found != file.sha256:
-            raise ChecksumError(f"{file.path}: expected sha256 {file.sha256}, got {found}")
+        if found != checksum:
+            raise ChecksumError(f"{target.name}: expected sha256 {checksum}, got {found}")
         part.replace(target)
     finally:
         part.unlink(missing_ok=True)

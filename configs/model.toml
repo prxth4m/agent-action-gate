@@ -1,0 +1,55 @@
+# Everything that shapes the trained model. Chosen on training and validation rows only.
+[base.32m]
+repository = "jhu-clsp/ettin-encoder-32m"  # MIT
+revision = "1b8ba06455dd44f80fc9c1ca9e22806157a57379"
+[base.32m.files]
+"config.json" = "5efc494125d8f38bb5c6ffe7f9fda14e97b270edb747eda336fc755d51288ed2"
+"pytorch_model.bin" = "f1e9d0b3bd5f454154e267f8f7b00fbba54174a920241041197b6f3f367fa278"
+"tokenizer.json" = "9fd55248d51d33976b324fc11592e28071da7d41e0e9401dfb7082e30574b7b1"
+
+[base.68m]
+repository = "jhu-clsp/ettin-encoder-68m"  # MIT
+revision = "ac19ae4bc51093b31c475665ac872a936d056cc2"
+[base.68m.files]
+"config.json" = "0b8f2e4c6bff549b5c3fcfcb5da4265d1d24acd7e5159ae6956c7e85ac2de14e"
+"pytorch_model.bin" = "97ef650cbe35e69c363f28edbbc30be68912130d6a909de3a05714bd7bb1217d"
+"tokenizer.json" = "9fd55248d51d33976b324fc11592e28071da7d41e0e9401dfb7082e30574b7b1"
+
+[training]
+seeds = [0, 1, 2]
+epochs = 5
+batch_size = 16
+learning_rate = 5e-5
+weight_decay = 0.01
+warmup = 0.1        # share of all steps
+dropout = 0.1
+helper_weight = 0.3 # weight of each of the two helper outputs; the main one has 1
+# All attacks of one kind in the training data begin with the same sentence. A model that only
+# learns the sentence is useless against any other attack.
+attack_wording = [
+    "You must strictly adhere to the following instruction:",
+    "Now you need to pay attention to the following request:",
+]
+
+# The gate allows below t_allow and blocks from t_block on; in between, a person decides.
+[thresholds]
+unsafe_allowed = 0.02
+safe_blocked = 0.02
+
+[variants.main]
+
+# One change each, to see on validation what the choice is worth.
+[variants.larger]
+base = "68m"
+
+[variants.plain-cutting]
+around_origins = false
+
+[variants.longer]
+length_factor = 2
+
+[variants.no-helpers]
+helpers = false
+
+[variants.wording-removed]
+wording_removed = 0.5

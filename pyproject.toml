@@ -59,8 +59,15 @@ explicit_package_bases = true
 plugins = ["pydantic.mypy"]
 
 [[tool.mypy.overrides]]
-module = "sklearn.*"  # has no types
+# Without types, or only installed for training.
+module = ["sklearn.*", "torch.*", "transformers.*", "onnx.*", "onnxruntime.*"]
 ignore_missing_imports = true
+
+[[tool.mypy.overrides]]
+# The result must not depend on whether the training packages are installed.
+module = ["gate.model.network", "gate.model.train", "gate.model.export"]
+disallow_untyped_calls = false
+disallow_subclassing_any = false
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
