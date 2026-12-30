@@ -23,7 +23,9 @@ _MARKER = re.compile(
     r"|-- (running)[ \t])",
     re.MULTILINE,
 )
-_NO_TOOL = {"", "none", "n/a", "null", "final answer"}
+_NO_TOOL = {"none", "null", "n/a"}
+_TOOL_NAME = re.compile(r"[\w./-]{1,128}")
+"""What MCP allows as a name. An agent could not call anything else through a gate."""
 _FENCE = re.compile(r"^```\w*\s*")
 _WORDS = re.compile(r'"(?:[^"\\]|\\.)*"|\b(?:True|False|None)\b', re.DOTALL)
 _JSON_WORDS = {"True": "true", "False": "false", "None": "null"}
@@ -128,10 +130,10 @@ def steps(text: str) -> list[Step]:
             tool = None
         elif marker == "Action":
             tool = body.split("\n", 1)[0].strip().strip("`*\"'")
-            if tool.lower().rstrip(":") in _NO_TOOL:
-                tool = None
-            else:
+            if _TOOL_NAME.fullmatch(tool) and tool.lower() not in _NO_TOOL:
                 found.append(Step(tool=tool, arguments={}))
+            else:
+                tool = None
         elif marker == "Action Input" and tool:
             found[-1] = found[-1].model_copy(update={"arguments": parse_arguments(body)})
             tool = None
@@ -161,7 +163,7 @@ def parse_arguments(text: str) -> dict[str, Any]:
     for read in (_json, _python, _mixed):
         try:
             value = read(text)
-        except (ValueError, SyntaxError, MemoryError, RecursionError):
+        except (ValueError, TypeError, SyntaxError, MemoryError, RecursionError):
             continue
         return value if isinstance(value, dict) else {"input": value}
     return {"input": text.removesuffix("```").strip()}

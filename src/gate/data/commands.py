@@ -25,5 +25,9 @@ def _prepare(args: argparse.Namespace) -> int:
         return 1
     for name, file in manifest["files"].items():
         print(f"{name:15} {file['rows']:5} rows, {file['unsafe']:5} unsafe  {file['sha256']}")
-    print(f"{manifest['dropped_without_call']} rows for training held no call and were left out.")
+    dropped = manifest["dropped"]
+    print(
+        f"Left out of training and validation: {dropped['without_call']} rows without a call,"
+        f" {dropped['duplicates']} duplicates."
+    )
     return 0

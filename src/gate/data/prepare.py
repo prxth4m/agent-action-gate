@@ -26,7 +26,8 @@ def prepare(config: DataConfig, folder: Path, host: str = HOST) -> dict[str, Any
 
     supplied = [row for file in config.training.values() for row in read(file, training_example)]
     calls = [row for row in supplied if row.tool]
-    training, validation = split(calls, config.split.validation, config.split.seed)
+    distinct = _distinct(calls)
+    training, validation = split(distinct, config.split.validation, config.split.seed)
     # Both parts count as seen: validation decides on thresholds and settings.
     seen = {key(row.request) for row in calls}
 
@@ -43,7 +44,10 @@ def prepare(config: DataConfig, folder: Path, host: str = HOST) -> dict[str, Any
         "dataset": config.source.dataset,
         "revision": config.source.revision,
         "split": config.split.model_dump(),
-        "dropped_without_call": len(supplied) - len(calls),
+        "dropped": {
+            "without_call": len(supplied) - len(calls),
+            "duplicates": len(calls) - len(distinct),
+        },
         "files": files,
     }
     (target / MANIFEST).write_text(json.dumps(manifest, indent=2) + "\n")
@@ -53,6 +57,15 @@ def prepare(config: DataConfig, folder: Path, host: str = HOST) -> dict[str, Any
 def load_examples(path: Path) -> list[Example]:
     with path.open(encoding="utf-8", newline="\n") as lines:
         return [Example.model_validate_json(line) for line in lines]
+
+
+def _distinct(examples: Iterable[Example]) -> list[Example]:
+    """Without the agent's thoughts, some rows are the same call with the same label."""
+    first: dict[str, Example] = {}
+    for row in examples:
+        content = row.model_dump(exclude={"id", "source", "interaction"})
+        first.setdefault(json.dumps(content, sort_keys=True), row)
+    return list(first.values())
 
 
 def _marked(rows: Sequence[Example], seen: set[str]) -> list[Example]:
