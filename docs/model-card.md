@@ -5,7 +5,7 @@
 ## What it does
 It reads one tool call of an AI agent, the user's request, and pieces of what tools returned before. It gives a score between 0 and 1 for "this call is unsafe". The gate allows below 0.024, blocks from 0.995 and asks a person in between.
 
-It is a fine-tuned [Ettin encoder with 32M parameters](https://huggingface.co/jhu-clsp/ettin-encoder-32m) (MIT), exported to ONNX: 129 MB, at most 512 tokens, about 0.12 s per call on a laptop CPU.
+It is a fine-tuned [Ettin encoder with 32M parameters](https://huggingface.co/jhu-clsp/ettin-encoder-32m) (MIT), exported to ONNX: 129 MB, at most 512 tokens, about 0.02 s for a typical call on a laptop CPU. With the longest input, the whole gate adds up to 0.12 s (95 % of calls).
 
 ## Terms
 **Use it only to improve the safety and security of AI systems.** The project's data set, TS-Bench, contains AgentHarm, whose licence allows no other use. AgentHarm rows were used to test this model, not to train it; the condition is repeated to be on the safe side. The code of the project is under Apache-2.0.

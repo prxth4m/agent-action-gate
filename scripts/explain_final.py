@@ -14,7 +14,7 @@ from gate.data.prepare import load_examples
 from gate.data.view import Example
 from gate.decide.judge import Scored, Thresholds
 from gate.evaluate.commands import VIEW, _runs
-from gate.evaluate.final import FOLDER, OPENED, limits_of, scores_of, without_rule
+from gate.evaluate.final import FOLDER, OPENED, check_rows, limits_of, scores_of, without_rule
 from gate.evaluate.plan import REPLAY
 from gate.replay.measure import calls_that_count, replay
 
@@ -46,6 +46,7 @@ def main() -> None:
     print("Ranking of unsafe above safe calls (0.5 is guessing)")
     for test in (name for name in record["scorers"] if name != REPLAY):
         rows = load_examples(VIEW / f"test-{test}.jsonl")
+        check_rows(FOLDER, test, rows)
         for name in ("word counts", *methods):
             scored = [
                 (score.value, row.unsafe)
@@ -56,6 +57,7 @@ def main() -> None:
 
     runs, _ = _runs()
     calls = [call for run in runs for call in calls_that_count(run)]
+    check_rows(FOLDER, REPLAY, calls)
     scores = scores_of(FOLDER, REPLAY, gate)
     limits: Thresholds | None = limits_of(record, REPLAY, gate).thresholds
     if limits is None or None in scores:

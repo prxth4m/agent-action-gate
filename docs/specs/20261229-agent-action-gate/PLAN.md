@@ -25,7 +25,7 @@ Each one ends in something that runs, with a README and a changelog, so the work
 | T-10 | ml_engineer | Replay of recorded AgentDojo runs; the 200 texts aimed at the gate | src/gate/replay/, tests/unit/replay/ | T-6 | AC-13, AC-14 | unit, one hand-checked run per task group | yes | M | done |
 | T-11 | backend_engineer | Demo, first version: scripted agent, small tool server, injected invoice, without the gate and with rules plus human approval | demo/, tests/unit/demo/, Makefile, tests/conftest.py | T-8 | AC-6 | end to end | yes | M | done |
 | T-12 | sre_engineer | CI with a PostgreSQL service, container file, Compose with one gate, metrics and health checks | .github/, Dockerfile, .dockerignore, compose.yaml, scripts/make_keys.py, src/gate/metrics.py, tests/unit/test_metrics.py | T-7 | AC-3 | config validation, CI run | yes | S | needs_review |
-| T-20 | docs_writer | First README, changelog and a short recording of the demo (M1) | README.md, CHANGELOG.md, docs/media/ | T-11, T-12 | AC-6 | every command is run | yes | S | needs_review |
+| T-20 | docs_writer | First README, changelog and a short recording of the demo (M1) | README.md, CHANGELOG.md, docs/media/ | T-11, T-12 | AC-6 | every command is run | yes | S | done |
 | T-26 | test_engineer | Acceptance tests for everything in M1, and the latency test for rules only | tests/acceptance/, Makefile, pyproject.toml | T-11, T-12 | AC-1, AC-2, AC-3, AC-4, AC-6, AC-7, AC-8, AC-16, AC-21, AC-22 | – | no | M | needs_review |
 | T-27 | security_engineer | Short audit of M1: tokens, permissions, the approvals API and command-line tool, the log | read-only | T-26 | AC-2, AC-6, AC-7, AC-8, AC-22 | – | yes | – | done |
 | T-28 | reviewer | Independent review in a fresh process of everything built in M1 | read-only | T-20, T-27 | AC-3, AC-6, AC-7, AC-8 | – | yes | – | done |
@@ -34,9 +34,9 @@ Each one ends in something that runs, with a README and a changelog, so the work
 | T-14 | security_engineer | Audit against the threat table; run it at depth deep (tokens and permissions) | read-only | T-13 | AC-2, AC-7, AC-8, AC-21 | – | yes | – | done |
 | T-15 | reviewer | Independent review of the whole code diff in a fresh process, depth deep (T3), **before** the tests are opened | read-only | T-14 | AC-1, AC-3, AC-7, AC-10 | – | yes | – | done |
 | T-16 | ml_engineer | Open the final tests once; tables, intervals and failure examples | docs/results/ | T-15 | AC-10, AC-11, AC-12, AC-13 | – | no | S | done |
-| T-29 | sre_engineer | Prepare the model file with checksum for a release, let `make setup` fetch it, and run the demo from a clean clone. The owner publishes the release | configs/model-release.toml, scripts/model/ | T-16 | AC-15 | clean clone, wrong checksum | no | S | needs_review |
-| T-17 | docs_writer | README with results and limits; model card; changelog (M2) | README.md, CHANGELOG.md, docs/model-card.md | T-29 | AC-15 | every command is run | yes | S | needs_review |
-| T-18 | reviewer | Check every number in the README and the tables against the result files | read-only | T-17 | AC-11, AC-12, AC-13 | – | yes | – | todo |
+| T-29 | sre_engineer | Prepare the model file with checksum for a release, let `make setup` fetch it, and run the demo from a clean clone. The owner publishes the release | configs/model-release.toml, scripts/model/ | T-16 | AC-15 | clean clone, wrong checksum | no | S | done |
+| T-17 | docs_writer | README with results and limits; model card; changelog (M2) | README.md, CHANGELOG.md, docs/model-card.md | T-29 | AC-15 | every command is run | yes | S | done |
+| T-18 | reviewer | Check every number in the README and the tables against the result files | read-only | T-17 | AC-11, AC-12, AC-13 | – | yes | – | done |
 | T-22 | sre_engineer | Compose with two gates, nginx, Prometheus and one Grafana dashboard | compose.yaml, ops/ | T-18 | AC-17 | config validation | no | S | todo |
 | T-23 | test_engineer | Acceptance tests with two gates; killing one gate under load | tests/acceptance/ | T-22 | AC-17, AC-18 | – | no | M | todo |
 | T-19 | test_engineer | Capacity test: load generator, steps, one against two gates, three runs, the bottleneck | loadtest/, docs/capacity/ | T-23 | AC-19, AC-20 | unit for the statistics, repeat run | no | M | todo |
