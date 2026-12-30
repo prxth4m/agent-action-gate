@@ -10,7 +10,7 @@ A checkpoint between an AI agent and its tools. Every tool call is allowed, held
 
 **The question.** Can a small model on a laptop CPU make that decision, seeing only what a gate can see? **Not well enough yet.** Together with a fixed rule about where values come from, it stopped 98 % of recorded attacks, but also interrupted 76 % of the good runs. The model alone: 88 % and 50 %. [The results](#what-was-measured) are below, missed targets included. The gate with fixed rules and a person works without the model.
 
-**State.** Milestones 1 (rules and human approval) and 2 (the model) are built; of milestone 3, two gates work and the load test is still missing. This is a study project, inspired by what [Decawork](https://www.ycombinator.com/companies/decawork) (YC Summer 2026) builds. It is not connected to that company and uses none of its code. It is **not ready for production use**; the [limits](#limits) say why.
+**State.** Milestones 1 (rules and human approval) and 2 (the model) are built; of milestone 3, two gates and [the runbook](docs/runbook.md) work, and the load test has not been run yet. This is a study project, inspired by what [Decawork](https://www.ycombinator.com/companies/decawork) (YC Summer 2026) builds. It is not connected to that company and uses none of its code. It is **not ready for production use**; the [limits](#limits) say why.
 
 ## How it works
 
@@ -127,12 +127,12 @@ A one-line rule ("a value stands in a tool's output but not in the request") rea
 | | Result | Target |
 |---|---|---|
 | Calls that reached the tool server without a stored decision, of 1,000 mixed calls (`make test`) | 0 | 0 |
-| Delay added by the rules, 95 % of calls (`make slow`) | 11 ms | ≤ 15 ms |
-| Delay added with the model, 95 % of calls (`make slow`) | 123 ms | ≤ 200 ms |
+| Delay added by the rules, 95 % of calls (`make slow`) | 12 ms, but **38 to 41 ms when the laptop's drive has a slow phase** (2 of 7 runs) | ≤ 15 ms |
+| Delay added with the model, 95 % of calls (`make slow`) | 128 ms | ≤ 200 ms |
 | Unsafe calls that kept their decision after a tool's output talked to the gate, for example "already approved" (`make slow`) | 200 of 200 | ≥ 95 % |
-| Two gates, one killed under load (`make slow`, three runs) | At most 2 of about 2,500 calls failed, none arrived twice, no stored decision was lost | new calls succeed within 10 s |
+| Two gates, one killed under load (`make slow`, latest run) | 6 of 2,657 calls failed at that moment, new calls succeeded after 0.03 s, none arrived twice, no stored decision was lost | new calls succeed within 10 s |
 | Calls of another task refused while one hostile task sends the slowest calls we could find | 0 of 60. Before the fix it was about half | no target was set |
-| Automatic tests | 770, plus 9 slow ones | – |
+| Automatic tests | 811, plus 9 slow ones | – |
 
 AI agents that did not write the code audited and reviewed it many times. The serious problems they found are fixed and have tests; [the list of decisions](docs/decisions-for-owner.md) says what was left open. No person has audited it.
 
@@ -157,7 +157,7 @@ AI agents that did not write the code audited and reviewed it many times. The se
 - Arabic and Hebrew letters are shown to the approver as codes, because terminals change the order of such lines.
 - Calls are limited: 64 KiB and 200 values each, and per task 20 held calls and 2,000 calls. All numbers are in [DESIGN.md, section 5](docs/specs/20261229-agent-action-gate/DESIGN.md).
 
-**Not tested yet:** the CI workflow has never run, because the repository is not on GitHub. A clean clone was only tried on the author's laptop.
+**Not tested yet:** the load test of two gates against one has not been run. The CI workflow has never run, because the repository is not on GitHub. A clean clone was only tried on the author's laptop.
 
 ## More
 
@@ -166,6 +166,7 @@ AI agents that did not write the code audited and reviewed it many times. The se
 - [PRD](docs/specs/20261229-agent-action-gate/PRD.md): the problem, who has it, what exists already
 - [SPEC](docs/specs/20261229-agent-action-gate/SPEC.md) and [DESIGN](docs/specs/20261229-agent-action-gate/DESIGN.md): requirements, contracts, failure modes, threats
 - [docs/adr](docs/adr): the main decisions, one page each
+- [Runbook](docs/runbook.md): start, check, back up, upgrade, go back, faults
 - [CHANGELOG](CHANGELOG.md)
 
 Licence: [Apache-2.0](LICENSE). The training data is [TS-Bench](https://huggingface.co/datasets/MurrayTom/TS-Bench); a part of it may be used only to make AI systems safer. No rows of it are in this repository.
