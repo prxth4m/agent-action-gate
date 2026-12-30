@@ -1,14 +1,14 @@
 """`make capacity`: how many calls per second one gate and two gates can take.
 
-The rate rises until p95 or the error rate breaks its limit. The capacity is the last rate that
-held; it then runs for ten minutes.
+The rate rises until p95 or the error rate breaks its limit. The capacity is the highest rate that
+held for two minutes; it then runs for ten. Everything is saved after each step. If the test stops,
+`--resume` goes on with what is missing.
 """
 
 import argparse
 import asyncio
 import json
 import logging
-import math
 import os
 import platform
 import subprocess
@@ -21,153 +21,24 @@ from typing import Any
 
 import httpx2
 
-from loadtest.figures import figures, holds, spread
-from loadtest.load import request, send, use_processors
-from loadtest.stack import ROOT, Stack, stack
-from loadtest.tools import TEXT, tool_server
+from loadtest.bench import Bench, Save, climb
+from loadtest.figures import summary
+from loadtest.load import use_processors
+from loadtest.stack import IMAGE, ROOT, Stack, stack
+from loadtest.tools import tool_server
+from loadtest.watch import machine
 
 PROFILE = Path(__file__).with_name("profile.toml")
 FILES = ("compose.yaml", "loadtest/compose.yaml")
+MEASURED = ("src", "ops", "loadtest", "compose.yaml", "Dockerfile", "pyproject.toml", "uv.lock")
 MODEL = ROOT / "models/judge/current"
 KEY = "key-of-the-tool-server"
-FEWEST_TASKS = 50
-"""One task may only make two calls at once, which would limit the load."""
 ATTEMPTS = 60
 """How often to look whether the machine is quiet, for 10 seconds each time."""
-PARTS = ("gate", "gate-2", "db", "balancer")
 logger = logging.getLogger("loadtest")
 
 
-class Bench:
-    """One setup under load: a profile with one or two gates."""
-
-    def __init__(self, stack: Stack, name: str, plan: dict[str, Any], gates: int) -> None:
-        self._stack = stack
-        self._judged = name == "judged"
-        self._plan = plan
-        self._profile = plan["profiles"][name]
-        self._parts = [part for part in PARTS if gates == 2 or part != "gate-2"]
-        self._address = stack.address("balancer")
-        self._sent = 0
-
-    async def tokens(self, calls: int) -> list[str]:
-        """Enough tasks for these calls. For the model, each has already read a long text."""
-        text = TEXT[:3000]
-        mode = "judge" if self._judged else "auto"
-        body = {
-            "request": text,
-            "policy": text if self._judged else None,
-            "tools": [{"name": tool, "mode": mode} for tool in ("lookup", "read")],
-            "ttl_seconds": 3600,
-        }
-        found = []
-        host = {"Authorization": f"Bearer {self._stack.key('host-key')}"}
-        async with httpx2.AsyncClient(timeout=30) as http:
-            for _ in range(max(math.ceil(calls / self._plan["calls_per_task"]), FEWEST_TASKS)):
-                made = await http.post(f"{self._address}/v1/tasks", json=body, headers=host)
-                made.raise_for_status()
-                found.append(made.json()["token"])
-                if self._judged:
-                    headers = {
-                        "Authorization": f"Bearer {found[-1]}",
-                        "Accept": "application/json, text/event-stream",
-                    }
-                    read = await http.post(
-                        f"{self._address}/mcp", json=request(0, "read", {}), headers=headers
-                    )
-                    read.raise_for_status()
-        return found
-
-    async def step(self, rate: float, seconds: float) -> dict[str, Any]:
-        # Every step begins with new tasks, so that a long history does not slow down later ones.
-        tokens = await self.tokens(round(rate * seconds))
-        before, last = self._processor_seconds(), self._last_entry()
-        waits = asyncio.create_task(self._watch_waits())
-        times = await send(
-            self._address,
-            tokens,
-            rate,
-            seconds,
-            arguments={"note": TEXT[:1000]} if self._judged else {},
-            timeout=self._plan["timeout_seconds"],
-            first=self._sent,
-        )
-        self._sent += len(times)
-        waits.cancel()
-        used = self._processor_seconds()
-        found = figures(times, seconds)
-        # Shadow mode forwards a call that the model did not score. That is a failure here.
-        found["not_scored"] = self._not_scored(last) if self._judged else 0
-        found["held"] = holds(
-            found, p95_ms=self._profile["p95_ms"], most_errors=self._plan["most_errors"]
-        )
-        found["processors"] = {
-            part: round((used[part] - before[part]) / seconds, 2) for part in self._parts
-        }
-        found["writers_waiting"] = self._waiting
-        return {"rate": rate, "seconds": seconds, **found}
-
-    async def _watch_waits(self) -> None:
-        """How many writers wait for the lock of the log and for the disk, on average."""
-        seen: list[dict[str, int]] = []
-        self._waiting: dict[str, float] = {}
-        query = """
-            SELECT count(*) FILTER (WHERE wait_event = 'advisory') AS log,
-                   count(*) FILTER (WHERE wait_event = 'WalSync') AS disk
-            FROM pg_stat_activity"""
-        while True:
-            seen += await asyncio.to_thread(self._stack.rows, query)
-            for reason in ("log", "disk"):
-                self._waiting[reason] = round(sum(row[reason] for row in seen) / len(seen), 2)
-            await asyncio.sleep(0.5)
-
-    def _processor_seconds(self) -> dict[str, float]:
-        used = {}
-        for part in self._parts:
-            lines = self._stack.compose("exec", "-T", part, "cat", "/sys/fs/cgroup/cpu.stat")
-            stat = dict(line.split() for line in lines.splitlines())
-            used[part] = int(stat["usage_usec"]) / 1e6
-        return used
-
-    def _last_entry(self) -> int:
-        return int(self._stack.rows("SELECT coalesce(max(seq), 0) AS n FROM log")[0]["n"])
-
-    def _not_scored(self, last: int) -> int:
-        query = f"SELECT count(*) AS n FROM log WHERE seq > {last} AND score IS NULL"  # noqa: S608
-        return int(self._stack.rows(query)[0]["n"])
-
-
-async def _climb(
-    bench: Bench, plan: dict[str, Any], goal: float, rates: list[float]
-) -> dict[str, Any]:
-    await bench.step(rates[0], plan["warm_up_seconds"])
-    steps: list[dict[str, Any]] = []
-    for rate in rates:
-        steps.append(await bench.step(rate, plan["step_seconds"]))
-        logger.info("  %s", _line(steps[-1]))
-        if not steps[-1]["held"]:
-            break
-    held = [step["rate"] for step in steps if step["held"]]
-    result = {"steps": steps, "capacity": held[-1] if held else 0}
-    # If the capacity does not last for ten minutes, the goal of the SPEC is tried by itself.
-    long = []
-    for rate in dict.fromkeys(held[-1:] + [rate for rate in held if rate == goal]):
-        long.append(await bench.step(rate, plan["long_seconds"]))
-        logger.info("  long: %s", _line(long[-1]))
-        if long[-1]["held"]:
-            break
-    return {**result, "long": long}
-
-
-def _line(step: dict[str, Any]) -> str:
-    return (
-        f"{step['rate']:g}/s: p50 {step['p50_ms']} p95 {step['p95_ms']} p99 {step['p99_ms']} ms,"
-        f" errors {step['error_rate']:.2%}, not scored {step['not_scored']}, processors {step['processors']},"
-        f" writers waiting {step['writers_waiting']}, held {step['held']}"
-    )
-
-
-def measure(plan: dict[str, Any], name: str, gates: int) -> dict[str, Any]:
+def measure(plan: dict[str, Any], name: str, gates: int, entry: dict[str, Any], save: Save) -> None:
     profile = plan["profiles"][name]
     use = profile["processors"]
     settings = {
@@ -179,15 +50,17 @@ def measure(plan: dict[str, Any], name: str, gates: int) -> dict[str, Any]:
     }
     if name == "judged":
         settings |= {"GATE_MODEL_FOLDER": str(MODEL), "GATE_SHADOW": "true"}
+    use_processors(use["load"])
     with (
         tempfile.TemporaryDirectory() as folder,
-        tool_server(use["tools"]) as tools,
+        tool_server(use["tools"]) as (tools, process),
         stack(
             f"{tools}/mcp",
             Path(folder) / "keys",
             "balancer",
             upstream_key=KEY,
             files=FILES,
+            build=False,
             **settings,
         ) as running,
     ):
@@ -196,13 +69,14 @@ def measure(plan: dict[str, Any], name: str, gates: int) -> dict[str, Any]:
             time.sleep(5)  # until nginx has noticed
         if name == "judged":
             _wait_for_the_model(running, gates)
+        bench = Bench(running, name, plan, gates, process)
         rates = profile["rates"]["one" if gates == 1 else "two"]
-        return asyncio.run(_climb(Bench(running, name, plan, gates), plan, profile["goal"], rates))
+        asyncio.run(climb(bench.step, plan, rates, profile["goal"], entry, save))
 
 
 def _wait_for_the_model(running: Stack, gates: int) -> None:
     for service in ("gate", "gate-2")[:gates]:
-        address = running.address(service)
+        address, _ = running.inside(service)
         end = time.monotonic() + 60
         while httpx2.get(f"{address}/healthz").json()["model"] != "ok":
             if time.monotonic() > end:
@@ -225,51 +99,96 @@ def hardware() -> dict[str, Any]:
     }
 
 
-def busy(seconds: float) -> float:
-    """The share of all processors in use during these seconds."""
-
-    def read() -> tuple[int, int]:
-        # user, nice, system, idle, waiting for the disk, and so on
-        values = [
-            int(value) for value in Path("/proc/stat").read_text().split("\n")[0].split()[1:9]
-        ]
-        return sum(values), values[3] + values[4]
-
-    total, idle = read()
-    time.sleep(seconds)
-    total_after, idle_after = read()
-    return 1 - (idle_after - idle) / (total_after - total)
-
-
 def wait_until_quiet(most: float) -> float:
+    """How many processors other programs use. The test is refused while they use too many."""
     for _ in range(ATTEMPTS):
-        if (share := busy(10)) <= most:
-            return share
-        logger.info("the machine is busy (%.0f %%), waiting", share * 100)
+        (busy, _), start = machine(), time.monotonic()
+        time.sleep(10)
+        used = (machine()[0] - busy) / os.sysconf("SC_CLK_TCK") / (time.monotonic() - start)
+        if used <= most:
+            return round(used, 2)
+        logger.info("other programs use %.1f processors, waiting", used)
     raise SystemExit("refused: other programs use the processors, so the figures would be wrong")
+
+
+def output(*command: str) -> str:
+    done = subprocess.run(command, cwd=ROOT, check=True, capture_output=True, text=True)  # noqa: S603
+    return done.stdout.strip()
+
+
+def changed(commit: str) -> str:
+    """Files that would be measured and are not those of the commit."""
+    return output("git", "diff", "--name-only", commit, "--", *MEASURED) + output(
+        "git", "ls-files", "--others", "--exclude-standard", "--", *MEASURED
+    )
 
 
 def write(target: Path, result: dict[str, Any]) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(result, indent=2) + "\n")
+    draft = target.with_suffix(".part")
+    draft.write_text(json.dumps(result, indent=2) + "\n")
+    draft.replace(target)
 
 
-def summary(runs: list[dict[str, Any]], names: list[str]) -> dict[str, Any]:
-    """Median and spread of the runs, and how much a second gate brings."""
-    found: dict[str, Any] = {}
-    for name in names:
-        one, two = ([run[name][gates]["capacity"] for run in runs] for gates in ("1", "2"))
-        found[name] = {"one_gate": spread(one), "two_gates": spread(two)}
-        if all(one):
-            found[name]["two_over_one"] = spread(
-                [round(b / a, 2) for a, b in zip(one, two, strict=True)]
-            )
-    return found
+def begin(chosen: argparse.Namespace, plan: dict[str, Any]) -> dict[str, Any]:
+    commit = output("git", "rev-parse", "HEAD")
+    if chosen.resume:
+        result: dict[str, Any] = json.loads(chosen.target.read_text())
+        commit = result["commit"]
+        if result["profile"] != plan:
+            raise SystemExit("refused: the profile is not the one of the earlier part")
+    elif chosen.target.exists():
+        raise SystemExit(f"refused: {chosen.target} exists. Move it away, or use --resume")
+    if (files := changed(commit)) and not chosen.quick:
+        raise SystemExit(f"refused: these files are not those of commit {commit}:\n{files}")
+    if chosen.resume:
+        return result
+    output("docker", "compose", "--file", "compose.yaml", "--profile", "two-gates", "build")
+    return {
+        "started_at": datetime.now(UTC).isoformat(timespec="seconds"),
+        "complete": False,
+        "commit": commit,
+        "other_files_than_the_commit": bool(files),
+        "image": output("docker", "image", "inspect", "--format", "{{.Id}}", IMAGE),
+        "hardware": hardware(),
+        "profile": plan,
+        "runs": [{} for _ in range(plan["runs"])],
+    }
+
+
+def one_setup(
+    result: dict[str, Any], run: dict[str, Any], name: str, gates: int, save: Save
+) -> None:
+    """Measure one setup. A fault outside of a measured step does not end the whole test."""
+    plan, parts = result["profile"], run.setdefault(name, {})
+    aborted: list[dict[str, Any]] = []
+    if earlier := parts.get(str(gates)):  # from before --resume
+        aborted = [*earlier.pop("aborted"), earlier | {"fault": "the test was stopped"}]
+    for _ in range(plan["attempts"]):
+        if output("docker", "image", "inspect", "--format", "{{.Id}}", IMAGE) != result["image"]:
+            raise SystemExit("refused: the image is not the one that the test began with")
+        if changed(result["commit"]) and not result["other_files_than_the_commit"]:
+            raise SystemExit("refused: a measured file was changed since the test began")
+        others = wait_until_quiet(plan["most_others"])
+        entry: dict[str, Any] = {"others_before": others, "aborted": aborted}
+        parts[str(gates)] = entry
+        try:
+            measure(plan, name, gates, entry, save)
+        except (RuntimeError, OSError, httpx2.HTTPError, ExceptionGroup) as error:
+            logger.exception("this setup is repeated")
+            failed = {key: value for key, value in entry.items() if key != "aborted"}
+            aborted.append(failed | {"fault": repr(error)[:2000]})
+            continue
+        entry["complete"] = True
+        save()
+        return
+    raise SystemExit("stopped: the same setup failed every time")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--target", type=Path, default=ROOT / "docs/capacity/result.json")
+    parser.add_argument("--resume", action="store_true", help="go on with an earlier test")
     parser.add_argument("--quick", action="store_true", help="10-second steps, to try it out")
     parser.add_argument("--only", choices=("rules", "judged"))
     chosen = parser.parse_args()
@@ -280,29 +199,26 @@ def main() -> None:
         if chosen.target == parser.get_default("target"):
             parser.error("--quick needs another --target: its figures are not a result")
         plan |= {"runs": 1, "step_seconds": 10, "long_seconds": 20, "warm_up_seconds": 3}
-    git = ["git", "describe", "--always", "--dirty", "--abbrev=40", "--exclude=*"]
-    commit = subprocess.run(git, cwd=ROOT, check=True, capture_output=True, text=True)  # noqa: S603
-    result: dict[str, Any] = {
-        "started_at": datetime.now(UTC).isoformat(timespec="seconds"),
-        "commit": commit.stdout.strip(),
-        "hardware": hardware(),
-        "profile": plan,
-        "runs": [],
-    }
+    os.environ["GATE_IMAGE"] = IMAGE
+    os.environ.setdefault("GATE_UPSTREAM_URL", "http://not-used-for-building.example")
+    result = begin(chosen, plan)
     names = [chosen.only] if chosen.only else list(plan["profiles"])
-    for number in range(plan["runs"]):
-        run: dict[str, Any] = {"busy_before": round(wait_until_quiet(plan["most_busy"]), 3)}
-        result["runs"].append(run)
+    goals = {name: plan["profiles"][name]["goal"] for name in names}
+
+    def save() -> None:
+        result["summary"] = summary(result["runs"], goals)
+        write(chosen.target, result)
+
+    for number, run in enumerate(result["runs"]):
         for name in names:
-            load = plan["profiles"][name]["processors"]["load"]
-            run[name] = {}
-            for gates in (1, 2):
+            # In turn, so that a laptop that gets warmer does not always favour the same setup.
+            for gates in (1, 2) if number % 2 == 0 else (2, 1):
+                if run.get(name, {}).get(str(gates), {}).get("complete"):
+                    continue
                 logger.info("run %d, %s, %d gate(s)", number + 1, name, gates)
-                use_processors(load)
-                run[name][str(gates)] = measure(plan, name, gates)
-                write(chosen.target, result)  # so that a stop later does not lose it
-    result["summary"] = summary(result["runs"], names)
-    write(chosen.target, result)
+                one_setup(result, run, name, gates, save)
+    result["complete"] = not chosen.only
+    save()
     print(json.dumps(result["summary"], indent=2))
 
 

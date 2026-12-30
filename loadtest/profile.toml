@@ -1,7 +1,13 @@
 # What `make capacity` does. Laid out for 6 cores with 2 threads each: threads n and n+6 are core n.
 runs = 3
-# A run does not start while other programs use more than this share of all processors.
-most_busy = 0.1
+# A setup, or a step that did not hold, is repeated this often if something else was at fault.
+attempts = 3
+# Processors that other programs may use on average. Above that, the test does not start, and a step
+# that did not hold is repeated.
+most_others = 1.0
+# The load generator and the tool server are one process each. If one of them uses more than this
+# share of a processor in a step that did not hold, the gates may not have been the limit.
+most_of_the_test_itself = 0.85
 step_seconds = 120
 long_seconds = 600
 warm_up_seconds = 10

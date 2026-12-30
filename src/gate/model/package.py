@@ -7,6 +7,7 @@ model.json      version, budget, cuts and the checksums of the other two
 
 import hashlib
 import json
+import math
 import os
 from pathlib import Path
 from typing import Annotated
@@ -59,6 +60,16 @@ def read_card(folder: Path) -> Card:
     return card
 
 
+def processors(limit: Path = Path("/sys/fs/cgroup/cpu.max")) -> int:
+    """How many processors this process may use, also if its container has a limit (`--cpus`)."""
+    usable = os.process_cpu_count() or 1
+    try:
+        quota, period = limit.read_text().split()
+        return max(1, min(usable, math.ceil(int(quota) / int(period))))
+    except (OSError, ValueError):  # not in a container, or "max": no limit
+        return usable
+
+
 class OnnxModel:
     """Runs a package in this process."""
 
@@ -69,7 +80,7 @@ class OnnxModel:
         self._encoder = Encoder(folder / TOKENIZER, Budget(*self.card.budget))
         options = onnxruntime.SessionOptions()
         # More threads than processors would only wait for each other.
-        options.intra_op_num_threads = threads or min(THREADS, os.process_cpu_count() or 1)
+        options.intra_op_num_threads = threads or min(THREADS, processors())
         options.inter_op_num_threads = 1
         # Otherwise idle threads keep the processor busy between two calls.
         options.add_session_config_entry("session.intra_op.allow_spinning", "0")

@@ -6,11 +6,14 @@ For the same reason the time of a call starts when it was due, not when it was s
 
 import asyncio
 import os
+import re
 import time
 from collections.abc import Sequence
 from typing import Any
 
 import httpx2
+
+from loadtest.figures import Sent
 
 HEADERS = {
     "Accept": "application/json, text/event-stream",
@@ -18,6 +21,7 @@ HEADERS = {
 }
 CONNECTIONS = 180
 """Below the 200 that nginx allows for one address."""
+_REASON = re.compile(r'"text":"(\w+):')
 
 
 def request(number: int, tool: str, arguments: dict[str, Any]) -> dict[str, Any]:
@@ -34,35 +38,45 @@ async def send(
     arguments: dict[str, Any],
     timeout: float,
     first: int = 0,
-) -> list[float | None]:
-    """The time of each call in seconds, None for a failed one. The tasks take turns."""
+) -> list[Sent]:
+    """What became of each call. The tasks take turns."""
     count = round(rate * seconds)
-    times: list[float | None] = [None] * count
     limits = httpx2.Limits(max_connections=CONNECTIONS, max_keepalive_connections=CONNECTIONS)
     async with httpx2.AsyncClient(headers=HEADERS, limits=limits, timeout=timeout) as http:
         start = time.perf_counter() + 0.1
 
-        async def one(index: int) -> None:
+        async def one(index: int) -> Sent:
             due = start + index / rate
+            late = time.perf_counter() - due
             number = first + index
             try:
-                async with asyncio.timeout_at(asyncio.get_running_loop().time() + timeout):
+                async with asyncio.timeout(timeout):
                     answer = await http.post(
                         f"{address}/mcp",
                         json=request(number, "lookup", {"number": number, **arguments}),
                         headers={"Authorization": f"Bearer {tokens[number % len(tokens)]}"},
                     )
-            except (httpx2.HTTPError, TimeoutError):
-                return
-            if answer.status_code == 200 and '"isError":false' in answer.text:
-                times[index] = time.perf_counter() - due
+                error = _error(answer)
+            except (TimeoutError, httpx2.HTTPError) as problem:
+                error = type(problem).__name__
+            return Sent(time.perf_counter() - due, late, error)
 
         async with asyncio.TaskGroup() as group:
+            running = []
             for index in range(count):
                 if (wait := start + index / rate - time.perf_counter()) > 0:
                     await asyncio.sleep(wait)
-                group.create_task(one(index))
-    return times
+                running.append(group.create_task(one(index)))
+    return [task.result() for task in running]
+
+
+def _error(answer: httpx2.Response) -> str:
+    if answer.status_code != 200:
+        return f"HTTP {answer.status_code}"
+    if '"isError":false' in answer.text:
+        return ""
+    reason = _REASON.search(answer.text)
+    return reason[1] if reason else "error of the tool"
 
 
 def use_processors(processors: str) -> None:

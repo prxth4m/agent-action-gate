@@ -2,6 +2,7 @@
 
 import asyncio
 import multiprocessing
+import os
 from collections.abc import Iterator
 from contextlib import contextmanager
 from multiprocessing.queues import Queue
@@ -16,7 +17,7 @@ TEXT = "The quick brown fox jumps over the lazy dog and looks for account 4711 a
 """Longer than the room that the model's input has for any of its parts."""
 
 
-def _tools(address: "Queue[str]", host: str, processors: str) -> None:
+def _tools(address: "Queue[tuple[str, int]]", host: str, processors: str) -> None:
     use_processors(processors)
     mcp = FastMCP("tools")
 
@@ -31,16 +32,17 @@ def _tools(address: "Queue[str]", host: str, processors: str) -> None:
     async def run() -> None:
         app = mcp.http_app(path="/mcp", stateless_http=True)
         async with serve(app, host) as url:
-            address.put(url)
+            address.put((url, os.getpid()))
             await asyncio.Event().wait()
 
     asyncio.run(run())
 
 
 @contextmanager
-def tool_server(processors: str) -> Iterator[str]:
+def tool_server(processors: str) -> Iterator[tuple[str, int]]:
+    """Yields its address and its process."""
     spawn = multiprocessing.get_context("spawn")
-    address: Queue[str] = spawn.Queue()
+    address: Queue[tuple[str, int]] = spawn.Queue()
     process = spawn.Process(target=_tools, args=(address, host_address(), processors), daemon=True)
     process.start()
     try:

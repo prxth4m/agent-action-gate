@@ -81,7 +81,7 @@ No agent designs or builds a web page in this project (owner's rule, 2026-12-30)
 | AC-15 | T-11, T-21, T-29 | tests/acceptance/test_demo.py |
 | AC-16 | T-5 | tests/acceptance/test_shadow.py |
 | AC-17 | T-2, T-22, T-23 | tests/acceptance/test_two_gates.py |
-| AC-18 | T-23 | tests/acceptance/test_kill_one_gate.py |
+| AC-18 | T-23 | tests/acceptance/test_two_gates.py |
 | AC-19, AC-20 | T-19 | docs/capacity/result.json, checked by the reviewer in T-24 |
 | AC-21 | T-7, T-13 | tests/acceptance/test_traces.py |
 | AC-22 | T-8, T-26 | tests/acceptance/test_approver_cli.py |

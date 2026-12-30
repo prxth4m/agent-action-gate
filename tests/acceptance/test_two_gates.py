@@ -17,6 +17,7 @@ from tests.unit.servers import UPSTREAM_KEY, ToolServer, agent, new_task
 
 pytestmark = [pytest.mark.anyio, pytest.mark.slow]
 CALLS, AT_ONCE = 1000, 20
+OPEN = 10
 TOOLS = {"lookup": "auto", "pay": "human", "note": "judge", "slow": "auto"}
 GATES = ("gate", "gate-2")
 
@@ -157,15 +158,26 @@ async def test_ac18(gates: Stack, tools: ToolServer) -> None:
             except Exception:  # noqa: BLE001
                 await asyncio.sleep(0.02)  # it is in `ended`; go on as a new agent
 
-    async def left_open(tool: str) -> None:
+    async def left_waiting() -> None:
         with pytest.raises(Exception):  # noqa: B017  the connection breaks in any way
             async with agent(dying, token) as client:
-                await client.call_tool(tool)
+                await client.call_tool("pay")
+
+    async def under_way(number: int) -> bool:
+        """A call through nginx that the tool server is still working on when the gate dies."""
+        _, mine = await new_task(balancer, TOOLS, key=gates.key("host-key"))
+        try:
+            async with agent(balancer, mine) as client:
+                await client.call_tool("slow", {"number": number})
+        except Exception:  # noqa: BLE001  it breaks in any way
+            return False
+        return True
 
     load = [asyncio.create_task(one_agent()) for _ in range(10)]
-    # Two calls that are still open at the gate that dies: one under way, one waiting.
-    opened = [asyncio.create_task(left_open(tool)) for tool in ("slow", "pay")]
+    waiting = asyncio.create_task(left_waiting())
+    open_calls = [asyncio.create_task(under_way(number)) for number in range(OPEN)]
     await asyncio.sleep(3)
+    assert sum(name == "slow" for name, _ in tools.calls) == OPEN
     query = "SELECT seq, encode(hash, 'hex') AS hash FROM log ORDER BY seq"
     before = await asyncio.to_thread(gates.rows, query)
 
@@ -174,7 +186,9 @@ async def test_ac18(gates: Stack, tools: ToolServer) -> None:
     dead = time.monotonic()
     await asyncio.sleep(15)
     stop.set()
-    await asyncio.gather(*load, *opened)
+    tools.release.set()
+    succeeded = await asyncio.gather(*open_calls)
+    await asyncio.gather(*load, waiting)
 
     # New calls succeed through the other gate, at the latest after 10 s without any error.
     assert any(not wrong for _, at, wrong in ended if dead < at < dead + 10)
@@ -203,9 +217,15 @@ async def test_ac18(gates: Stack, tools: ToolServer) -> None:
     )
     assert set(arrived) <= {row["number"] for row in stored if row["verdict"] == "allow"}
 
-    # What was open at the dead gate is closed: it may have run, or it never ran.
-    states = {row["tool"]: row["forward_state"] for row in stored if row["tool"] != "lookup"}
-    assert states == {"slow": "unknown", "pay": "blocked"}
+    # nginx did not send a call again that was under way at the dead gate. Such a call is marked as
+    # one that may have run. Those at the other gate ended as usual.
+    slow = Counter(arguments["number"] for name, arguments in tools.calls if name == "slow")
+    assert slow == Counter(range(OPEN))
+    states = {row["number"]: row["forward_state"] for row in stored if row["tool"] == "slow"}
+    assert states == {n: "done" if succeeded[n] else "unknown" for n in range(OPEN)}
+    assert 0 < sum(succeeded) < OPEN
+    # What waited for a person there never ran.
+    assert [row["forward_state"] for row in stored if row["tool"] == "pay"] == ["blocked"]
     assert not [row for row in stored if row["forward_state"] == "forwarding"]
     print(
         f"\n{len(ended)} calls, {len(failed)} failed: {Counter(wrong for _, wrong in failed)};"

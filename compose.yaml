@@ -8,7 +8,7 @@ name: agent-action-gate
 
 x-gate: &gate
   build: .
-  image: agent-action-gate
+  image: ${GATE_IMAGE:-agent-action-gate}
   user: "${GATE_USER:-1000:1000}"
   read_only: true
   cap_drop: [ALL]

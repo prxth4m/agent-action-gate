@@ -17,6 +17,7 @@ from scripts.make_keys import make
 
 ROOT = Path(__file__).parent.parent
 PORT = 8080
+IMAGE = "agent-action-gate:test"
 
 
 @dataclass(frozen=True, slots=True)
@@ -26,15 +27,26 @@ class Stack:
     secrets: Path
     settings: Mapping[str, str]
 
-    def compose(self, *args: str) -> str:
+    def compose(self, *args: str, given: str | None = None) -> str:
         files = [part for file in self.files for part in ("--file", file)]
         return _docker(
             *("compose", "--project-name", self.project, *files, "--profile", "two-gates", *args),
             settings=self.settings,
+            given=given,
         )
 
     def address(self, service: str) -> str:
         return "http://" + self.compose("port", service, str(PORT))
+
+    def inside(self, service: str) -> tuple[str, int]:
+        """The address of a container itself, and its first process.
+
+        `address` leads through a forwarding process of Docker, which would take part in a load
+        test without being seen.
+        """
+        about = "{{range .NetworkSettings.Networks}}{{.IPAddress}} {{end}}{{.State.Pid}}"
+        found = _docker("inspect", "--format", about, self.compose("ps", "--quiet", service))
+        return f"http://{found.split()[0]}:{PORT}", int(found.split()[-1])
 
     def key(self, name: str) -> str:
         return (self.secrets / name).read_text().strip()
@@ -65,32 +77,38 @@ def stack(
     *services: str,
     upstream_key: str = "",
     files: tuple[str, ...] = ("compose.yaml",),
+    build: bool = True,
     **settings: str,
 ) -> Iterator[Stack]:
-    """Start some services on free ports, and remove everything afterwards."""
+    """Start some services on free ports, and remove everything afterwards.
+
+    The image has a name of its own, so that a test never replaces the one of a gate in use.
+    """
     make(secrets)
     (secrets / "upstream-key").write_text(upstream_key + "\n")
     all_settings = {
         "GATE_SECRETS": str(secrets.resolve()),
         "GATE_UPSTREAM_URL": upstream,
+        "GATE_IMAGE": IMAGE,
         "GATE_USER": f"{os.getuid()}:{os.getgid()}",
         **dict.fromkeys(("GATE_PORT", "GATE_2_PORT", "GATE_BALANCER_PORT"), "0"),
         **settings,
     }
     running = Stack(f"gate-{uuid4().hex[:8]}", files, secrets, all_settings)
     try:
-        running.compose("up", "--build", "--detach", "--wait", *services)
+        running.compose("up", "--build" if build else "--no-build", "--detach", "--wait", *services)
         yield running
     finally:
         running.compose("down", "--volumes", "--timeout", "1")
 
 
-def _docker(*args: str, settings: Mapping[str, str] | None = None) -> str:
+def _docker(*args: str, settings: Mapping[str, str] | None = None, given: str | None = None) -> str:
     done = subprocess.run(  # noqa: S603
         ["docker", *args],  # noqa: S607
         check=False,  # the message below says more
         cwd=ROOT,
         env={**os.environ, **(settings or {})},
+        input=given,
         capture_output=True,
         text=True,
     )

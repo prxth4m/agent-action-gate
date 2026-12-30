@@ -76,8 +76,8 @@ class ToolServer:
             raise ToolError("no such account")
 
         @mcp.tool
-        async def slow(ctx: Context) -> str:
-            seen(ctx, "slow")
+        async def slow(ctx: Context, number: int | None = None) -> str:
+            seen(ctx, "slow", **({} if number is None else {"number": number}))
             await self.release.wait()
             return "slow answer"
 

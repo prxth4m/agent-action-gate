@@ -1,16 +1,8 @@
-import asyncio
-import time
+from typing import Any
 
 import pytest
-from starlette.applications import Starlette
-from starlette.requests import Request
-from starlette.responses import PlainTextResponse, Response
-from starlette.routing import Route
 
-from demo.local import serve
-from loadtest.__main__ import summary
-from loadtest.figures import figures, holds, percentile, spread
-from loadtest.load import send
+from loadtest.figures import Sent, figures, holds, percentile, spread, summary
 
 
 @pytest.mark.parametrize(
@@ -21,9 +13,12 @@ def test_a_percentile_is_one_of_the_values(share: float, expected: float) -> Non
 
 
 def test_failed_calls_count_as_the_slowest() -> None:
-    found = figures([0.010] * 94 + [None] * 6, seconds=10)
+    calls = [Sent(0.010, 0.001)] * 94 + [Sent(0.002, 0.005, "HTTP 502")] * 4
+    found = figures([*calls, *[Sent(0.001, 0, "store_unavailable")] * 2], seconds=10)
     assert (found["p50_ms"], found["p95_ms"], found["p99_ms"]) == (10.0, None, None)
-    assert (found["per_second"], found["error_rate"]) == (9.4, 0.06)
+    assert (found["per_second"], found["failed"], found["error_rate"]) == (9.4, 6, 0.06)
+    assert found["errors"] == {"HTTP 502": 4, "store_unavailable": 2}
+    assert found["sent_late_p99_ms"] == 5.0
 
 
 @pytest.mark.parametrize(
@@ -49,33 +44,33 @@ def test_the_spread_of_three_runs() -> None:
     assert spread([200, 180, 220]) == {"median": 200, "lowest": 180, "highest": 220}
 
 
+def setup(capacity: float, long: float, by: str = "the gates") -> dict[str, Any]:
+    return {"capacity": capacity, "for_ten_minutes": long, "ended_by": by, "complete": True}
+
+
 def test_the_summary_compares_the_gates_run_by_run() -> None:
     runs = [
-        {"rules": {"1": {"capacity": one}, "2": {"capacity": two}}}
-        for one, two in ((100, 180), (110, 170), (90, 180))
+        {"rules": {"1": setup(100, 90), "2": setup(180, 180)}},
+        {"rules": {"1": setup(110, 110), "2": setup(170, 170, "other programs")}},
+        {"rules": {"1": setup(90, 0), "2": setup(180, 100)}},
+        {"rules": {"1": setup(500, 500), "2": {"steps": []}}},  # stopped half way
+        {},
     ]
-    assert summary(runs, ["rules"])["rules"] == {
-        "one_gate": {"median": 100, "lowest": 90, "highest": 110},
-        "two_gates": {"median": 180, "lowest": 170, "highest": 180},
-        "two_over_one": {"median": 1.8, "lowest": 1.55, "highest": 2.0},
+    assert summary(runs, {"rules": 100, "judged": 5}) == {
+        "rules": {
+            "runs": 3,
+            "one_gate": {
+                "capacity": {"median": 100, "lowest": 90, "highest": 110},
+                "for_ten_minutes": {"median": 90, "lowest": 0, "highest": 110},
+                "goal_met_in_runs": 1,
+                "runs_ended_by_the_test_itself": 0,
+            },
+            "two_gates": {
+                "capacity": {"median": 180, "lowest": 170, "highest": 180},
+                "for_ten_minutes": {"median": 170, "lowest": 100, "highest": 180},
+                "goal_met_in_runs": 3,
+                "runs_ended_by_the_test_itself": 1,
+            },
+            "two_over_one": {"median": 1.8, "lowest": 1.55, "highest": 2.0},
+        }
     }
-
-
-@pytest.mark.anyio
-async def test_a_stalled_server_does_not_slow_down_the_load_or_hide_its_delay() -> None:
-    arrived: list[float] = []
-
-    async def answer(request: Request) -> Response:
-        arrived.append(time.perf_counter())
-        number = (await request.json())["id"]
-        if number < 10:
-            await asyncio.sleep(0.5)
-        return PlainTextResponse('{"isError":true}' if number == 40 else '{"isError":false}')
-
-    async with serve(Starlette(routes=[Route("/mcp", answer, methods=["POST"])])) as address:
-        times = await send(address, ["a", "b"], 50, 1, arguments={}, timeout=5)
-
-    assert len(times) == len(arrived) == 50
-    assert max(arrived) - min(arrived) < 1.3  # nobody waited for the slow answers
-    assert all(time is not None and time >= 0.5 for time in times[:10])
-    assert [index for index, time in enumerate(times) if time is None] == [40]

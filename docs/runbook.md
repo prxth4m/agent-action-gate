@@ -50,44 +50,61 @@ uv run gate approvals approve <id>    # or: deny <id>; `show <id>` shows the who
 
 ## Back up
 
-Works while the gate runs. The file holds the arguments of all calls, so keep it as safe as the database.
+Works while the gate runs. The file holds the arguments of all calls, so keep it as safe as the database. Each file gets a name of its own, so that a later backup never replaces the one you need.
 
 ```sh
-docker compose exec -T db pg_dump --username=gate --format=custom gate > .local/backup.dump
-docker compose exec -T db pg_restore --list < .local/backup.dump | head    # can it be read?
+file=.local/backup-$(date +%Y-%m-%d-%H%M).dump
+docker compose exec -T db pg_dump --username=gate --format=custom gate > "$file" &&
+  docker compose exec -T db pg_restore --list < "$file" > /dev/null && echo "$file can be read"
 ```
 
 The keys in `.local/` are not in it. Back them up separately.
 
 ## Upgrade
 
-The gate is away for about as long as the image takes to build.
+The gate is away for about as long as the image takes to build. With two gates, stop both: `docker compose stop gate gate-2`.
 
 ```sh
-docker compose exec -T gate gate audit head > .local/head          # to compare with later
-docker compose exec -T gate gate audit list --json --limit 1000000 > .local/before.jsonl
-docker compose stop gate                                           # with two gates: also gate-2
-docker compose exec -T db pg_dump --username=gate --format=custom gate > .local/backup.dump
+( set -e    # in brackets, so that the first error ends the block and not your shell
+docker compose exec -T gate gate audit head > .local/before-<new version>.head
+docker compose stop gate
+docker compose exec -T db pg_dump --username=gate --format=custom gate > .local/before-<new version>.dump
+docker compose exec -T db pg_restore --list < .local/before-<new version>.dump > /dev/null
 git checkout <new version>
 make setup
 docker compose up --build --detach --wait                          # also updates the tables
-docker compose exec -T gate gate audit verify --head $(cat .local/head)
+docker compose exec -T gate gate audit verify --head $(cat .local/before-<new version>.head)
+)
 ```
 
 Take the backup **after** the gate has stopped. A decision made after the backup would be missing if you go back.
 
 ## Go back
 
-This puts the log back to the time of the backup. Everything decided since then disappears from it, although those calls did reach the tools. Keep a copy of the newer log first.
+This puts the database back to the time before the upgrade. What happened since then is gone from it:
+
+- **Decisions.** Those calls did reach the tools, but the log no longer shows them. The first commands keep a copy of the newer log.
+- **Revoked tasks.** A task that you revoked since then is **valid again** until it expires, after one hour at most. Revoke it again, or wait an hour before you start the gate.
+- **New tasks.** Their tokens no longer work.
 
 ```sh
-docker compose stop gate                                           # with two gates: also gate-2
-docker compose exec -T db pg_dump --username=gate --format=custom gate > .local/newer.dump
-docker compose exec -T db pg_restore --username=gate --dbname=postgres --clean --if-exists --create --exit-on-error < .local/backup.dump
+( set -e    # in brackets, so that the first error ends the block and not your shell
+docker compose stop gate
+docker compose exec -T db pg_dump --username=gate --format=custom gate > .local/after-<new version>.dump
+docker compose exec -T db pg_restore --list < .local/after-<new version>.dump > /dev/null
+docker compose exec -T db pg_restore --list < .local/before-<new version>.dump > /dev/null
+docker compose exec -T db pg_restore --username=gate --dbname=postgres --clean --if-exists --create --exit-on-error < .local/before-<new version>.dump
 git checkout <old version>
 make setup
-docker compose up --build --detach --wait
-docker compose exec -T gate gate audit verify --head $(cat .local/head)
+docker compose up --build --detach --wait --remove-orphans
+docker compose exec -T gate gate audit verify --head $(cat .local/before-<new version>.head)
+)
+```
+
+Run it as one block, or stop at the first error: the restore deletes the newer log, so the copy of it must have worked. To see which tasks you have to revoke again, run this **before** it:
+
+```sh
+docker compose exec -T db psql --username=gate --command "SELECT id, revoked_at, expires_at FROM tasks WHERE revoked_at IS NOT NULL AND expires_at > now()"
 ```
 
 ## Typical faults
@@ -128,4 +145,4 @@ Tokens of tasks stay valid until they expire. Never remove `.local/db-password`:
 uv run python -m scripts.release.rehearse --old <old version> --new <new version>
 ```
 
-It installs the old version in a clean clone, makes real calls, backs up, upgrades, goes back with the backup and upgrades again, with the commands above. After each step it checks that every earlier decision is there, that the log is intact, and that calls work. It needs about 4 minutes and removes everything it made, except the image.
+It installs the old version in a clean clone, makes real calls, backs up, upgrades, goes back with the backup and upgrades again, with the commands above. After each step it checks that every earlier decision is there, that the log is intact, and that calls work. It needs about 4 minutes, uses an image name of its own, and does not touch a gate that runs on this machine.
