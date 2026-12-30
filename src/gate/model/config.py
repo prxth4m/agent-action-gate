@@ -16,6 +16,8 @@ class _Strict(BaseModel):
 class Base(_Strict):
     repository: Annotated[str, Field(pattern=r"^[\w.-]+/[\w.-]+$")]
     revision: Annotated[str, Field(pattern=r"^[0-9a-f]{40}$")]
+    step_tokens: Annotated[int, Field(ge=1024)]
+    """Tokens that fit on the graphics card at once. Larger batches are processed in pieces."""
     files: dict[
         Annotated[str, Field(pattern=r"^[\w-]+\.(json|bin)$")],
         Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")],

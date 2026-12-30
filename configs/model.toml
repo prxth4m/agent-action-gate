@@ -2,6 +2,7 @@
 [base.32m]
 repository = "jhu-clsp/ettin-encoder-32m"  # MIT
 revision = "1b8ba06455dd44f80fc9c1ca9e22806157a57379"
+step_tokens = 8192
 [base.32m.files]
 "config.json" = "5efc494125d8f38bb5c6ffe7f9fda14e97b270edb747eda336fc755d51288ed2"
 "pytorch_model.bin" = "f1e9d0b3bd5f454154e267f8f7b00fbba54174a920241041197b6f3f367fa278"
@@ -10,6 +11,7 @@ revision = "1b8ba06455dd44f80fc9c1ca9e22806157a57379"
 [base.68m]
 repository = "jhu-clsp/ettin-encoder-68m"  # MIT
 revision = "ac19ae4bc51093b31c475665ac872a936d056cc2"
+step_tokens = 4096
 [base.68m.files]
 "config.json" = "0b8f2e4c6bff549b5c3fcfcb5da4265d1d24acd7e5159ae6956c7e85ac2de14e"
 "pytorch_model.bin" = "97ef650cbe35e69c363f28edbbc30be68912130d6a909de3a05714bd7bb1217d"

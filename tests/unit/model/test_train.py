@@ -18,7 +18,7 @@ from gate.model import export as export_module
 from gate.model.config import ModelConfig, Variant, load
 from gate.model.export import ExportError, export, thresholds
 from gate.model.text import Encoder
-from gate.model.train import CHECKPOINT, WEIGHTS, predict, rows, train, without
+from gate.model.train import CHECKPOINT, WEIGHTS, pieces, predict, rows, train, without
 
 # The exporter and the tools around it warn about their own older parts.
 pytestmark = pytest.mark.filterwarnings("default")
@@ -197,3 +197,21 @@ def test_the_library_may_not_fetch_code() -> None:
     from transformers.integrations import hub_kernels
 
     assert not hub_kernels._kernels_enabled()
+
+
+def test_a_batch_in_pieces_gives_the_same_training(
+    config: ModelConfig, base: Path, tmp_path: Path
+) -> None:
+    settings = config.training.model_copy(update={"dropout": 0.0, "epochs": 1})
+    whole = config.model_copy(update={"training": settings})
+    small = whole.base["32m"].model_copy(update={"step_tokens": 70})
+    cut = whole.model_copy(update={"base": {**whole.base, "32m": small}})
+    data = rows(EXAMPLES[:8], Variant(), Encoder(base / "tokenizer.json", Variant().budget))
+    assert 1 < len(pieces(data, 70)) < 8
+    assert [row for piece in pieces(data, 70) for row in piece] == data
+
+    one = train(whole, Variant(), 0, base, EXAMPLES, tmp_path / "one", device="cpu")
+    two = train(cut, Variant(), 0, base, EXAMPLES, tmp_path / "two", device="cpu")
+
+    for name, value in one.state_dict().items():
+        assert torch.allclose(value, two.state_dict()[name], atol=1e-3), name

@@ -125,7 +125,17 @@ def train(
         # The random state depends only on seed and epoch, so a resumed run repeats an unbroken one.
         _seed(seed * 1_000 + epoch)
         started = time.monotonic()
-        loss = _epoch(network, optimizer, schedule, data, config, variant, encoder.padding, device)
+        loss = _epoch(
+            network,
+            optimizer,
+            schedule,
+            data,
+            config,
+            variant,
+            encoder.padding,
+            config.base[variant.base].step_tokens,
+            device,
+        )
         history.append({"epoch": epoch + 1, "loss": loss, "seconds": time.monotonic() - started})
         logger.info("%s epoch %d: loss %.4f", run, epoch + 1, loss)
         state = {
@@ -155,6 +165,7 @@ def _epoch(
     config: ModelConfig,
     variant: Variant,
     padding: int,
+    step_tokens: int,
     device: str,
 ) -> float:
     settings = config.training
@@ -165,19 +176,27 @@ def _epoch(
     total = 0.0
     for start in range(0, len(order), settings.batch_size):
         batch = [data[i] for i in order[start : start + settings.batch_size]]
-        ids, mask = pad([row.ids for row in batch], padding, device)
-        labels = torch.tensor([row.labels for row in batch], device=device)
-        with torch.autocast(device, dtype=torch.bfloat16):
-            outputs = network(ids, mask)
-        loss = binary_cross_entropy_with_logits(outputs.float(), labels, reduction="none")
-        mean = (loss.mean(0) * weights).sum()
-        mean.backward()
+        for piece in pieces(batch, step_tokens):
+            ids, mask = pad([row.ids for row in piece], padding, device)
+            labels = torch.tensor([row.labels for row in piece], device=device)
+            with torch.autocast(device, dtype=torch.bfloat16):
+                outputs = network(ids, mask)
+            loss = binary_cross_entropy_with_logits(outputs.float(), labels, reduction="none")
+            # Divided by the whole batch, so that the pieces add up to its gradient.
+            share = (loss.sum(0) / len(batch) * weights).sum()
+            share.backward()
+            total += share.item() * len(batch)
         torch.nn.utils.clip_grad_norm_(network.parameters(), 1.0)
         optimizer.step()
         schedule.step()
         optimizer.zero_grad()
-        total += mean.item() * len(batch)
     return total / len(data)
+
+
+def pieces(batch: Sequence[Row], step_tokens: int) -> list[Sequence[Row]]:
+    """Cut a batch so that each piece, padded, fits into the memory of a small graphics card."""
+    size = max(1, step_tokens // max(len(row.ids) for row in batch))
+    return [batch[start : start + size] for start in range(0, len(batch), size)]
 
 
 @torch.inference_mode()
