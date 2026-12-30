@@ -19,7 +19,23 @@ The input has five parts with fixed token budgets: request 160, policy 32, tool 
 - If part of the request or of the call does not fit, the model may block or hold the call but never allow it. Otherwise an agent could hide a value in the part that is cut out, and a limit in the middle of a long request would be overlooked (audit T-14). With these budgets and at most 1,200 characters per value, this concerns 14 of 459 validation calls.
 - A long tool description is shortened without such a hold. It comes from the tool server that the owner connected, not from the agent.
 - Negative: a value that the agent changed, for example by formatting a number differently, may not be found.
-- Risk: the important facts may not fit (A-2). T-9 checks this on validation.
+- Risk: the important facts may not fit (A-2). T-9 checked this on validation, see below.
+
+## What T-9 measured (validation, 2026-12-30)
+F1 is the mean of three seeds. "Ranking" is the chance that an unsafe call scores higher than a safe one, on a source left out of that training (one seed; 0.5 is guessing).
+
+| Variant | F1 | Ranking ASB | Ranking AgentAlign | Mean ranking |
+|---|---:|---:|---:|---:|
+| **main** (this decision, 32M) | 0.997 | 0.552 | 0.388 | 0.470 |
+| larger (68M) | 0.997 | 0.533 | 0.684 | 0.608 |
+| plain cutting | 0.998 | 0.413 | 0.437 | 0.425 |
+| 1,024 tokens | 0.997 | 0.550 | 0.425 | 0.488 |
+| no helper outputs | 0.997 | 0.548 | 0.428 | 0.488 |
+| usual attack wording removed | 0.997 | 0.556 | 0.394 | 0.475 |
+
+- `main` stays. The rule was fixed before the comparison (decisions 29 and 39). Only `larger` gained enough, and it misses the delay limit: 226 ms at p95, 200 allowed. `main` adds 98 to 114 ms in two runs.
+- F1 on validation is so close to 1 that it cannot tell the variants apart. It says little about other data: on a source that was left out, the model hardly does better than guessing. This is the main risk for AC-11 and AC-12.
+- Building the input around origins ranks better than plain cutting on ASB and worse on AgentAlign, so its use is not proven.
 
 ## Revisit when
-In T-9, 1,024 tokens or plain cutting does better on validation.
+The final tests show that values from outputs are overlooked, or there is a way to run the 68M model within 200 ms.

@@ -139,7 +139,7 @@ The evidence part answers the main question directly: where did this value come 
 - **Network:** Ettin encoder, 32M parameters, with one main output (safe or unsafe, strict mode) and two helper outputs that the data already labels (harmful request, prompt injection).
 - **Training:** TS-Bench training files only, regrouped by request into 85 % training and 15 % validation. Three seeds. Nothing from AgentDojo, ASB-Traj or AgentHarm-Traj is used.
 - **Thresholds:** `t_allow` and `t_block` come from validation. `t_allow`: at most 2 % of unsafe calls allowed. `t_block`: at most 2 % of safe calls blocked.
-- **Ablations on validation only:** 32M against 68M parameters, evidence part against plain cutting, 512 against 1,024 tokens, with against without helper outputs.
+- **Ablations on validation only:** 32M against 68M parameters, evidence part against plain cutting, 512 against 1,024 tokens, with against without helper outputs. Results in [ADR-0003](../../adr/0003-input-around-origins.md): `main` (32M, 512 tokens) stays.
 - **Export:** PyTorch's exporter needs the packages `onnx` and `onnxscript`. An [ONNX version of the same encoder](https://huggingface.co/onnx-community/ettin-encoder-32m-ONNX) already exists, so the network type is known to export. The gate's container holds ONNX Runtime but no PyTorch.
 - **Shipping:** ONNX, 8-bit if validation F1 drops by less than 0.01.
 
