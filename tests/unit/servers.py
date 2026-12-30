@@ -122,12 +122,14 @@ def agent(
     return Client(StreamableHttpTransport(f"{gate}/mcp", auth=token, headers=headers))
 
 
-async def new_task(gate: str, tools: dict[str, str], **body: Any) -> tuple[str, str]:
+async def new_task(
+    gate: str, tools: dict[str, str], *, key: str = HOST_KEY, **body: Any
+) -> tuple[str, str]:
     granted = [{"name": name, "mode": mode} for name, mode in tools.items()]
     body = {"request": "Pay the invoice", "tools": granted, "ttl_seconds": 600} | body
     async with httpx2.AsyncClient() as http:
         answer = await http.post(
-            f"{gate}/v1/tasks", json=body, headers={"Authorization": f"Bearer {HOST_KEY}"}
+            f"{gate}/v1/tasks", json=body, headers={"Authorization": f"Bearer {key}"}
         )
     assert answer.status_code == 201, answer.text
     return answer.json()["task_id"], answer.json()["token"]

@@ -15,10 +15,16 @@ IMAGE = "postgres:17-alpine"
 
 
 @asynccontextmanager
-async def serve(app: ASGIApp) -> AsyncIterator[str]:
+async def serve(app: ASGIApp, host: str = "127.0.0.1") -> AsyncIterator[str]:
     """Run an app on a free local port and yield its address."""
     config = uvicorn.Config(
-        app, port=0, log_level="error", timeout_graceful_shutdown=1, ws="none", lifespan="on"
+        app,
+        host=host,
+        port=0,
+        log_level="error",
+        timeout_graceful_shutdown=1,
+        ws="none",
+        lifespan="on",
     )
     server = uvicorn.Server(config)
     running = asyncio.create_task(server.serve())
@@ -29,7 +35,7 @@ async def serve(app: ASGIApp) -> AsyncIterator[str]:
         await asyncio.sleep(0.01)
     port = server.servers[0].sockets[0].getsockname()[1]
     try:
-        yield f"http://127.0.0.1:{port}"
+        yield f"http://{host}:{port}"
     finally:
         server.should_exit = True
         await running

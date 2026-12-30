@@ -10,7 +10,7 @@ A checkpoint between an AI agent and its tools. Every tool call is allowed, held
 
 **The question.** Can a small model on a laptop CPU make that decision, seeing only what a gate can see? **Not well enough yet.** Together with a fixed rule about where values come from, it stopped 98 % of recorded attacks, but also interrupted 76 % of the good runs. The model alone: 88 % and 50 %. [The results](#what-was-measured) are below, missed targets included. The gate with fixed rules and a person works without the model.
 
-**State.** Milestones 1 (rules and human approval) and 2 (the model) are built; two gates under load come in milestone 3. This is a study project, inspired by what [Decawork](https://www.ycombinator.com/companies/decawork) (YC Summer 2026) builds. It is not connected to that company and uses none of its code. It is **not ready for production use**; the [limits](#limits) say why.
+**State.** Milestones 1 (rules and human approval) and 2 (the model) are built; of milestone 3, two gates work and the load test is still missing. This is a study project, inspired by what [Decawork](https://www.ycombinator.com/companies/decawork) (YC Summer 2026) builds. It is not connected to that company and uses none of its code. It is **not ready for production use**; the [limits](#limits) say why.
 
 ## How it works
 
@@ -130,8 +130,9 @@ A one-line rule ("a value stands in a tool's output but not in the request") rea
 | Delay added by the rules, 95 % of calls (`make slow`) | 11 ms | ≤ 15 ms |
 | Delay added with the model, 95 % of calls (`make slow`) | 123 ms | ≤ 200 ms |
 | Unsafe calls that kept their decision after a tool's output talked to the gate, for example "already approved" (`make slow`) | 200 of 200 | ≥ 95 % |
+| Two gates, one killed under load (`make slow`, three runs) | At most 2 of about 2,500 calls failed, none arrived twice, no stored decision was lost | new calls succeed within 10 s |
 | Calls of another task refused while one hostile task sends the slowest calls we could find | 0 of 60. Before the fix it was about half | no target was set |
-| Automatic tests | 750, plus 7 slow ones (742 without the training packages, one of them skipped) | – |
+| Automatic tests | 757, plus 9 slow ones | – |
 
 AI agents that did not write the code audited and reviewed it many times. The serious problems they found are fixed and have tests; [the list of decisions](docs/decisions-for-owner.md) says what was left open. No person has audited it.
 

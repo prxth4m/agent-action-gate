@@ -37,8 +37,8 @@ Each one ends in something that runs, with a README and a changelog, so the work
 | T-29 | sre_engineer | Prepare the model file with checksum for a release, let `make setup` fetch it, and run the demo from a clean clone. The owner publishes the release | configs/model-release.toml, scripts/model/ | T-16 | AC-15 | clean clone, wrong checksum | no | S | done |
 | T-17 | docs_writer | README with results and limits; model card; changelog (M2) | README.md, CHANGELOG.md, docs/model-card.md | T-29 | AC-15 | every command is run | yes | S | done |
 | T-18 | reviewer | Check every number in the README and the tables against the result files | read-only | T-17 | AC-11, AC-12, AC-13 | – | yes | – | done |
-| T-22 | sre_engineer | Compose with two gates, nginx, Prometheus and one Grafana dashboard | compose.yaml, ops/ | T-18 | AC-17 | config validation | no | S | todo |
-| T-23 | test_engineer | Acceptance tests with two gates; killing one gate under load | tests/acceptance/ | T-22 | AC-17, AC-18 | – | no | M | todo |
+| T-22 | sre_engineer | Compose with two gates, nginx, Prometheus and one Grafana dashboard | compose.yaml, ops/ | T-18 | AC-17 | config validation | no | S | needs_review |
+| T-23 | test_engineer | Acceptance tests with two gates; killing one gate under load | tests/acceptance/ | T-22 | AC-17, AC-18 | – | no | M | needs_review |
 | T-19 | test_engineer | Capacity test: load generator, steps, one against two gates, three runs, the bottleneck | loadtest/, docs/capacity/ | T-23 | AC-19, AC-20 | unit for the statistics, repeat run | no | M | todo |
 | T-30 | sre_engineer | Release rehearsal on the laptop: install the tagged version from a clean clone, check its health, back up the database, upgrade from the M2 version with its decisions kept, go back by restoring the backup; write the runbook (start, stop, check, typical faults, go back) | docs/runbook.md, scripts/release/ | T-19 | AC-15, AC-18 | every runbook command is run | no | S | todo |
 | T-25 | docs_writer | README with capacity, a short write-up of the whole project, changelog (M3) | README.md, CHANGELOG.md, docs/write-up.md | T-30 | AC-19 | every command is run | yes | S | todo |
@@ -100,7 +100,7 @@ No agent designs or builds a web page in this project (owner's rule, 2026-12-30)
 - [ ] A GitHub repository and each push
 - [ ] Publishing the trained weights as a release file (T-29), under terms that repeat the AgentHarm condition
 - [x] Docker Compose installed by the owner (2026-12-30), and at least 7 GB free (≤ 5 GB for this project, 2 GB spare) before T-12
-- [ ] Container images: PostgreSQL, nginx, Prometheus, Grafana
+- [x] Container images: PostgreSQL, nginx, Prometheus, Grafana (2026-12-30)
 
 ## Gate P checklist
 - [x] Every AC has a task and a test
