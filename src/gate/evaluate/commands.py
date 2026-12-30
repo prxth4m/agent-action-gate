@@ -11,6 +11,7 @@ if TYPE_CHECKING:
     from gate.replay.runs import Run
 
 VIEW = Path("data/gate-view")
+ALONE = " without the origin rule"
 RUNS = Path("data/raw/agentdojo")
 MODELS = Path("models/judge")
 
@@ -142,8 +143,12 @@ def _results(
     replayed = {}
     for name in record["scorers"][REPLAY]:
         limits = limits_of(record, REPLAY, name)
-        stopped = [limits.stops(scored) for scored in scores_of(folder, REPLAY, name)]
-        replayed[name] = replay(runs, stopped)
+        scores = scores_of(folder, REPLAY, name)
+        replayed[name] = replay(runs, [limits.stops(scored) for scored in scores])
+        if limits.thresholds:
+            # The same scores, to see what the model does without the rule about origins.
+            alone = [scored and scored._replace(from_output=False) for scored in scores]
+            replayed[f"{name}{ALONE}"] = replay(runs, [limits.stops(scored) for scored in alone])
     gate = next(iter(record["scorers"][REPLAY]))
     methods = next(iter(record["scorers"].values()))
     seeds = [name for name, method in methods.items() if method["files"]]

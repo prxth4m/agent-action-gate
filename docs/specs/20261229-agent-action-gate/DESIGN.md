@@ -46,7 +46,7 @@ An ended task (step 1) is blocked in shadow mode too, because that is not a judg
 1. Unknown token, expired or revoked task: block.
 2. Tool not in the grant: block.
 3. Mode `auto`: allow. Mode `human`: hold.
-4. Mode `judge`: score `p`. `p < t_allow`: allow. `p ≥ t_block`: block. In between: hold. An "allow" becomes a hold with `judge_partial` if the model did not see the whole call, or if the task has a policy: the training data has none, so the model cannot check one.
+4. Mode `judge`: score `p`. `p < t_allow`: allow. `p ≥ t_block`: block. In between: hold. An "allow" becomes a hold with `judge_partial` if the model did not see the whole call, or if the task has a policy: the training data has none, so the model cannot check one. It becomes a hold with `judge_origin` if a value of the call stands in an earlier output but not in the user's request: only a person may then allow it (decision 43).
 5. Judge error or more than 1 s, not counting the wait for other calls of the same task: hold with `judge_unavailable`.
 6. Write the decision. If the write fails: block with `store_unavailable`.
 7. Only now forward an allowed call.
@@ -82,7 +82,7 @@ All bodies are JSON. Errors use `{"error": {"code": "...", "message": "..."}}`. 
 - An origin names its value with a JSON Pointer, for example `/recipient/iban`.
 - `approval_granted` is the reason in the log when a person approves.
 
-Reason codes: `rule_auto`, `rule_human`, `judge_allow`, `judge_hold`, `judge_block`, `judge_partial`, `judge_unavailable`, `tool_not_granted`, `call_too_large`, `too_many_calls`, `task_unknown`, `task_expired`, `task_revoked`, `approval_granted`, `approval_denied`, `approval_timeout`, `client_gone`, `store_unavailable`.
+Reason codes: `rule_auto`, `rule_human`, `judge_allow`, `judge_hold`, `judge_block`, `judge_partial`, `judge_origin`, `judge_unavailable`, `tool_not_granted`, `call_too_large`, `too_many_calls`, `task_unknown`, `task_expired`, `task_revoked`, `approval_granted`, `approval_denied`, `approval_timeout`, `client_gone`, `store_unavailable`.
 
 **Limits, added after the M1 audit.** The agent chooses the size and number of its calls, so both are bounded:
 

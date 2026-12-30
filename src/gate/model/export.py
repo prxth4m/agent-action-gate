@@ -16,7 +16,8 @@ from torch import Tensor, nn
 from gate.contracts import ReasonCode
 from gate.data.fetch import sha256
 from gate.data.view import Example
-from gate.decide.judge import Thresholds
+from gate.decide.judge import Thresholds, takes_from_outputs
+from gate.evaluate.cases import judge_input
 from gate.evaluate.metrics import best_f1_cut, report
 from gate.model.config import ThresholdRule, Variant
 from gate.model.network import Network
@@ -121,7 +122,11 @@ def export(
     (full if chosen == "small" else small).unlink()
     card = _card(target, variant, version, zones, found[chosen].cut)
     write_card(target, card)
-    reasons = [zones.reason(score, row.whole) for score, row in zip(scores, data, strict=True)]
+    from_output = [takes_from_outputs(judge_input(row).origins) for row in validation]
+    reasons = [
+        zones.reason(score, row.whole, outside)
+        for score, row, outside in zip(scores, data, from_output, strict=True)
+    ]
     return {
         "chosen": chosen,
         "files": card.identity,
@@ -131,6 +136,7 @@ def export(
         "rows": len(data),
         "held_on_validation": reasons.count(ReasonCode.JUDGE_HOLD),
         "held_because_not_seen_whole": reasons.count(ReasonCode.JUDGE_PARTIAL),
+        "held_because_of_an_origin": reasons.count(ReasonCode.JUDGE_ORIGIN),
         "log_loss": _log_loss(unsafe, scores),
     }
 

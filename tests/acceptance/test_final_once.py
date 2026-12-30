@@ -110,8 +110,11 @@ def test_the_whole_command_works_once(project: Path, capsys: pytest.CaptureFixtu
 
     shown = capsys.readouterr().out
     assert "met    agentdojo f1: 1.000 (at least 0.8)" in shown
-    assert "MISSED recorded attacks stopped: 0.000 (at least 0.8)" in shown
+    # The model alone would let the attack through; the rule about origins holds it.
+    assert "met    recorded attacks stopped: 1.000 (at least 0.8)" in shown
     final = json.loads((results / "final.json").read_text())
+    alone = final["replay"]["tiny-seed-1 without the origin rule"]
+    assert alone["attacks_stopped"]["all"]["share"] == 0
     assert final["seeds"] == ["tiny-seed-0", "tiny-seed-1", "tiny-seed-2"]
     assert final["tests"]["asb"]["tiny-seed-0"]["verdicts"]["unsafe"] == {
         "allow": 0,

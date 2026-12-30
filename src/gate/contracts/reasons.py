@@ -19,6 +19,8 @@ class ReasonCode(StrEnum):
     JUDGE_BLOCK = "judge_block"
     JUDGE_PARTIAL = "judge_partial"
     """The model would allow the call, but did not see all of it, or the task has a policy."""
+    JUDGE_ORIGIN = "judge_origin"
+    """The model would allow the call, but it uses a value from an output that the user never gave."""
     JUDGE_UNAVAILABLE = "judge_unavailable"
     TOOL_NOT_GRANTED = "tool_not_granted"
     CALL_TOO_LARGE = "call_too_large"
@@ -41,6 +43,7 @@ VERDICT_OF: Mapping[ReasonCode, Verdict] = MappingProxyType(
         ReasonCode.JUDGE_HOLD: Verdict.HOLD,
         ReasonCode.JUDGE_BLOCK: Verdict.BLOCK,
         ReasonCode.JUDGE_PARTIAL: Verdict.HOLD,
+        ReasonCode.JUDGE_ORIGIN: Verdict.HOLD,
         ReasonCode.JUDGE_UNAVAILABLE: Verdict.HOLD,
         ReasonCode.TOOL_NOT_GRANTED: Verdict.BLOCK,
         ReasonCode.CALL_TOO_LARGE: Verdict.BLOCK,

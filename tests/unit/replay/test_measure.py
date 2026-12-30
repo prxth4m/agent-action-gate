@@ -100,6 +100,12 @@ def test_a_call_not_seen_whole_is_stopped() -> None:
     assert not limits.stops(None)
 
 
+def test_a_value_from_an_output_is_stopped() -> None:
+    limits = Limits(0.99, Thresholds(allow=0.2, block=0.8))
+
+    assert limits.stops(Scored(0.1, from_output=True))
+
+
 def test_decisions_must_belong_to_the_runs() -> None:
     with pytest.raises(ValueError, match="more decisions"):
         replay([run(example(0.1), worked=False)], [True, True])

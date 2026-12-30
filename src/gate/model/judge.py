@@ -75,8 +75,8 @@ class ModelJudge:
         exchange = asyncio.create_task(self._exchange(texts))
         self._exchanges.add(exchange)
         exchange.add_done_callback(self._finished)
-        value, whole = await asyncio.shield(exchange)
-        return Score(value, self.card.version, whole)
+        scored = await asyncio.shield(exchange)
+        return Score(scored.value, self.card.version, scored.whole)
 
     def _finished(self, exchange: asyncio.Task[Scored]) -> None:
         self._exchanges.discard(exchange)

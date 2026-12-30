@@ -7,9 +7,9 @@ from typing import Any, Protocol
 
 import numpy as np
 
-from gate.contracts import RequestOrigin, ToolOutputOrigin
+from gate.contracts import RequestOrigin
 from gate.data.view import Example
-from gate.decide.judge import JudgeInput, Scored, Thresholds
+from gate.decide.judge import JudgeInput, Scored, Thresholds, takes_from_outputs
 from gate.evaluate.cases import judge_input
 from gate.evaluate.metrics import best_f1_cut
 from gate.model.package import OnnxModel
@@ -43,7 +43,7 @@ def score_all(scorer: Scorer, examples: Sequence[Example]) -> list[Scored | None
     for start in range(0, len(calls), AT_ONCE):
         part = calls[start : start + AT_ONCE]
         given = scorer.scores([judge_input(example) for example in part])
-        if len(given) != len(part) or not np.all(np.isfinite([value for value, _ in given])):
+        if len(given) != len(part) or not np.all(np.isfinite([scored.value for scored in given])):
             raise ValueError(f"{scorer.name} did not give one finite score per call")
         scores += given
     # By position and not by id: two rows may carry the same id.
@@ -82,10 +82,7 @@ class OriginRule(_Simple):
     cut = 0.5
 
     def scores(self, calls: Sequence[JudgeInput]) -> Sequence[Scored]:
-        return [
-            Scored(float(any(isinstance(origin, ToolOutputOrigin) for origin in call.origins)))
-            for call in calls
-        ]
+        return [Scored(float(takes_from_outputs(call.origins))) for call in calls]
 
 
 class StrictOriginRule(_Simple):
@@ -139,7 +136,10 @@ class ModelScorer:
         self.thresholds: Thresholds | None = self._model.card.thresholds
 
     def scores(self, calls: Sequence[JudgeInput]) -> Sequence[Scored]:
-        return [self._model.score_call(call) for call in calls]
+        return [
+            self._model.score_call(call)._replace(from_output=takes_from_outputs(call.origins))
+            for call in calls
+        ]
 
     def seen(self, call: JudgeInput) -> object:
         return self._model.encode_call(call)

@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 from weakref import WeakValueDictionary
 
 from gate.contracts import VERDICT_OF, ReasonCode, ToolMode, Verdict
-from gate.decide.judge import Judge, JudgeInput, Thresholds
+from gate.decide.judge import Judge, JudgeInput, Thresholds, takes_from_outputs
 from gate.decide.limits import summary_if_too_large
 from gate.origin import DEFAULT_MASKED_KEYS, find_origins, mask
 from gate.store.records import Decision, NewCall, Task
@@ -177,7 +177,9 @@ class Gatekeeper:
             # because the message may quote the arguments.
             logger.warning("judge unavailable: %s", type(error).__name__)
             return Decision(ReasonCode.JUDGE_UNAVAILABLE, shadow=self.shadow)
-        reason = self._thresholds.reason(score.value, score.whole)
+        reason = self._thresholds.reason(
+            score.value, score.whole, takes_from_outputs(asked.origins)
+        )
         if reason is ReasonCode.JUDGE_UNAVAILABLE:
             return Decision(reason, model_version=score.model_version, shadow=self.shadow)
         return Decision(reason, score.value, score.model_version, self.shadow)

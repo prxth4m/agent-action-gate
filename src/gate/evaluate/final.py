@@ -160,7 +160,9 @@ def finished(folder: Path, record: dict[str, Any]) -> bool:
 
 def scores_of(folder: Path, part: str, scorer: str) -> list[Scored | None]:
     rows = json.loads(_file(folder, part, scorer).read_text())["scores"]
-    return [None if row is None else Scored(float(row[0]), bool(row[1])) for row in rows]
+    return [
+        None if row is None else Scored(float(row[0]), bool(row[1]), bool(row[2])) for row in rows
+    ]
 
 
 def limits_of(record: dict[str, Any], part: str, scorer: str) -> Limits:
