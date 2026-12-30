@@ -277,6 +277,8 @@ class Store:
         await self._writer.run(run)
 
     async def _report(self, conn: Connection, call_id: UUID) -> None:
+        if call_id not in self._unreported:
+            return  # The heartbeat was quicker.
         state, result = self._unreported[call_id]
         await conn.execute(
             "UPDATE calls SET forward_state = %s, result_excerpt = %s WHERE id = %s"

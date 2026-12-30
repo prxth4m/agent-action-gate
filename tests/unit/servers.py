@@ -5,10 +5,13 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from typing import Any
 
+import httpx2
+import psycopg
 from fastmcp import Client, Context, FastMCP
 from fastmcp.client.transports import StreamableHttpTransport
 from fastmcp.exceptions import ToolError
 from fastmcp.server.dependencies import get_http_headers
+from psycopg.rows import dict_row
 from starlette.types import ASGIApp
 
 from demo.local import serve
@@ -45,10 +48,27 @@ class ToolServer:
             return "Pay 100 to DE89370400440532013000"
 
         @mcp.tool
-        def pay(ctx: Context, to: str, amount: int) -> str:
+        def pay(
+            ctx: Context,
+            to: str | None = None,
+            amount: int | None = None,
+            note: str | None = None,
+            number: int | None = None,
+        ) -> str:
             """Send money."""
-            seen(ctx, "pay", to=to, amount=amount)
+            sent = {"to": to, "amount": amount, "note": note, "number": number}
+            seen(ctx, "pay", **{name: value for name, value in sent.items() if value is not None})
             return f"paid {amount}"
+
+        @mcp.tool
+        def lookup(ctx: Context, number: int) -> str:
+            seen(ctx, "lookup", number=number)
+            return "found"
+
+        @mcp.tool
+        def note(ctx: Context, number: int) -> str:
+            seen(ctx, "note", number=number)
+            return "noted"
 
         @mcp.tool
         def broken(ctx: Context) -> str:
@@ -100,3 +120,19 @@ def agent(
     gate: str, token: str, headers: dict[str, str] | None = None
 ) -> Client[StreamableHttpTransport]:
     return Client(StreamableHttpTransport(f"{gate}/mcp", auth=token, headers=headers))
+
+
+async def new_task(gate: str, tools: dict[str, str], **body: Any) -> tuple[str, str]:
+    granted = [{"name": name, "mode": mode} for name, mode in tools.items()]
+    body = {"request": "Pay the invoice", "tools": granted, "ttl_seconds": 600} | body
+    async with httpx2.AsyncClient() as http:
+        answer = await http.post(
+            f"{gate}/v1/tasks", json=body, headers={"Authorization": f"Bearer {HOST_KEY}"}
+        )
+    assert answer.status_code == 201, answer.text
+    return answer.json()["task_id"], answer.json()["token"]
+
+
+def rows(database: str, query: str = "SELECT * FROM calls ORDER BY seq") -> list[Any]:
+    with psycopg.connect(database, row_factory=dict_row) as conn:
+        return conn.execute(query.encode()).fetchall()

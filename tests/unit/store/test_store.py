@@ -329,3 +329,12 @@ async def test_the_end_of_a_call_is_reported_later_if_the_store_was_down(
             await store.finish_call(call_id, ForwardState.DONE, "paid")
     await store.heartbeat()
     assert state_of(database, call_id) == "done"
+
+
+async def test_a_heartbeat_may_report_the_end_of_a_call_first(store: Store) -> None:
+    for _ in range(20):
+        call_id = await decide(store, await add_task(store), ReasonCode.RULE_AUTO)
+        # The heartbeat takes its turn first and also writes what the call is about to write.
+        beat = asyncio.create_task(store.heartbeat())
+        await asyncio.sleep(0)
+        await asyncio.gather(beat, store.finish_call(call_id, ForwardState.DONE, "paid"))

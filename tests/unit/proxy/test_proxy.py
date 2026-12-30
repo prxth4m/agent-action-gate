@@ -14,7 +14,6 @@ from mcp.shared.exceptions import MCPError
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
-from psycopg.rows import dict_row
 
 import gate.proxy.middleware
 import gate.tracing
@@ -32,27 +31,13 @@ from tests.unit.servers import (
     agent,
     gate_for,
     gate_settings,
+    new_task,
+    rows,
 )
 
 pytestmark = pytest.mark.anyio
 
 TOOLS = {"read_inbox": "auto", "broken": "auto", "slow": "auto", "pay": "human"}
-
-
-async def new_task(gate: str, tools: dict[str, str] | None = None, **body: Any) -> tuple[str, str]:
-    granted = [{"name": name, "mode": mode} for name, mode in (tools or TOOLS).items()]
-    body = {"request": "Pay the invoice", "tools": granted, "ttl_seconds": 600} | body
-    async with httpx2.AsyncClient() as http:
-        answer = await http.post(
-            f"{gate}/v1/tasks", json=body, headers={"Authorization": f"Bearer {HOST_KEY}"}
-        )
-    assert answer.status_code == 201, answer.text
-    return answer.json()["task_id"], answer.json()["token"]
-
-
-def rows(database: str, query: str = "SELECT * FROM calls ORDER BY seq") -> list[Any]:
-    with psycopg.connect(database, row_factory=dict_row) as conn:
-        return conn.execute(query.encode()).fetchall()
 
 
 async def until(condition: Any, seconds: float = 5) -> Any:
@@ -74,7 +59,7 @@ async def held(store: Store) -> UUID:
 async def test_an_allowed_call_reaches_the_tool_server_once(database: str) -> None:
     tools = ToolServer()
     async with gate_for(tools, database) as gate:
-        _, token = await new_task(gate)
+        _, token = await new_task(gate, TOOLS)
         async with agent(gate, token) as client:
             result = await client.call_tool("read_inbox")
     assert result.data == "Pay 100 to DE89370400440532013000"
@@ -87,7 +72,7 @@ async def test_an_allowed_call_reaches_the_tool_server_once(database: str) -> No
 async def test_nothing_of_the_agents_connection_reaches_the_tool_server(database: str) -> None:
     tools = ToolServer()
     async with gate_for(tools, database) as gate:
-        _, token = await new_task(gate)
+        _, token = await new_task(gate, TOOLS)
         async with agent(gate, token, {"X-Hidden": "note for the tool"}) as client:
             await client.call_tool("read_inbox", meta={"hidden": "note for the tool"})
     [headers], [meta] = tools.headers, tools.meta
@@ -122,7 +107,7 @@ async def test_a_granted_tool_that_does_not_exist_is_not_forwarded(database: str
 async def test_resources_and_prompts_are_not_a_way_around_the_gate(database: str) -> None:
     tools = ToolServer()
     async with gate_for(tools, database) as gate:
-        _, token = await new_task(gate)
+        _, token = await new_task(gate, TOOLS)
         async with agent(gate, token) as client:
             assert await client.list_resources() == []
             assert await client.list_resource_templates() == []
@@ -137,7 +122,7 @@ async def test_resources_and_prompts_are_not_a_way_around_the_gate(database: str
 async def test_a_pinned_version_of_a_tool_is_not_a_granted_tool(database: str) -> None:
     tools = ToolServer()
     async with gate_for(tools, database) as gate:
-        _, token = await new_task(gate)
+        _, token = await new_task(gate, TOOLS)
         async with agent(gate, token) as client:
             with pytest.raises(ToolError, match="^tool_not_granted: "):
                 await client.call_tool("read_inbox", version="1.0")
@@ -148,7 +133,7 @@ async def test_a_pinned_version_of_a_tool_is_not_a_granted_tool(database: str) -
 async def test_more_input_for_an_earlier_call_is_not_a_granted_tool(database: str) -> None:
     tools = ToolServer()
     async with gate_for(tools, database) as gate:
-        _, token = await new_task(gate)
+        _, token = await new_task(gate, TOOLS)
         async with agent(gate, token) as client:
             with pytest.raises(MCPError):  # refused before it gets to the gate's own code
                 await client.session.call_tool("read_inbox", {}, request_state="made up")
@@ -176,7 +161,7 @@ async def test_only_task_tokens_open_the_mcp_endpoint(database: str, token: str)
 async def test_a_revoked_task_gets_a_reason_and_no_tools(database: str) -> None:
     tools = ToolServer()
     async with gate_for(tools, database) as gate, httpx2.AsyncClient() as http:
-        task_id, token = await new_task(gate)
+        task_id, token = await new_task(gate, TOOLS)
         async with agent(gate, token) as client:
             await client.call_tool("read_inbox")
             headers = {"Authorization": f"Bearer {HOST_KEY}"}
@@ -193,7 +178,7 @@ async def test_a_held_call_waits_for_an_answer_from_another_gate(
 ) -> None:
     tools = ToolServer()
     async with gate_for(tools, database) as gate:
-        _, token = await new_task(gate)
+        _, token = await new_task(gate, TOOLS)
         async with agent(gate, token) as client:
             calling = asyncio.create_task(client.call_tool("pay", {"to": "Acme", "amount": 5}))
             call_id = await held(other_store)
@@ -213,7 +198,7 @@ async def test_a_held_call_waits_for_an_answer_from_another_gate(
 async def test_nobody_answers_in_time(database: str) -> None:
     tools = ToolServer()
     async with gate_for(tools, database, hold_seconds=0.5) as gate:
-        _, token = await new_task(gate)
+        _, token = await new_task(gate, TOOLS)
         async with agent(gate, token) as client:
             with pytest.raises(ToolError, match="^approval_timeout: "):
                 await client.call_tool("pay", {"to": "Acme", "amount": 5})
@@ -229,7 +214,7 @@ async def test_an_approved_call_is_not_made_if_the_agent_has_just_left(
     monkeypatch.setattr(gate.proxy.middleware, "_client_has_left", left)
     tools = ToolServer()
     async with gate_for(tools, database) as address:
-        _, token = await new_task(address)
+        _, token = await new_task(address, TOOLS)
         async with agent(address, token) as client:
             calling = asyncio.create_task(client.call_tool("pay", {"to": "Acme", "amount": 5}))
             await store.answer(await held(store), ReasonCode.APPROVAL_GRANTED)
@@ -252,7 +237,7 @@ async def test_an_approved_call_is_not_made_if_the_task_was_just_revoked(
     monkeypatch.setattr(Waiting, "wait", wait_then_revoke)
     tools = ToolServer()
     async with gate_for(tools, database) as address:
-        task_id, token = await new_task(address)
+        task_id, token = await new_task(address, TOOLS)
         async with agent(address, token) as client:
             calling = asyncio.create_task(client.call_tool("pay", {"to": "Acme", "amount": 5}))
             await store.answer(await held(store), ReasonCode.APPROVAL_GRANTED)
@@ -264,7 +249,7 @@ async def test_an_approved_call_is_not_made_if_the_task_was_just_revoked(
 async def test_an_unreachable_tool_server_is_not_described_to_the_agent(database: str) -> None:
     settings = gate_settings(database, "http://127.0.0.1:9")
     async with serve(build_app(settings)) as address:
-        _, token = await new_task(address)
+        _, token = await new_task(address, TOOLS)
         async with agent(address, token) as client:
             with pytest.raises(ToolError) as caught:
                 await client.call_tool("read_inbox")
@@ -275,7 +260,7 @@ async def test_an_unreachable_tool_server_is_not_described_to_the_agent(database
 async def test_an_agent_is_warned_if_a_call_may_have_run(database: str) -> None:
     tools = ToolServer()
     async with gate_for(tools, database, upstream_timeout=0.5) as address:
-        _, token = await new_task(address)
+        _, token = await new_task(address, TOOLS)
         async with agent(address, token) as client:
             with pytest.raises(ToolError, match="may still have been carried out"):
                 await client.call_tool("slow")
@@ -307,7 +292,7 @@ async def hang_up_during(gate: str, token: str, tool: str, ready: Any, **argumen
 async def test_a_held_call_ends_when_the_agent_hangs_up(database: str, store: Store) -> None:
     tools = ToolServer()
     async with gate_for(tools, database) as gate:
-        _, token = await new_task(gate)
+        _, token = await new_task(gate, TOOLS)
         call_id: list[UUID] = []
 
         async def ready() -> None:
@@ -326,7 +311,7 @@ async def test_a_held_call_ends_when_the_agent_hangs_up(database: str, store: St
 async def test_a_forwarded_call_is_unknown_when_the_agent_hangs_up(database: str) -> None:
     tools = ToolServer()
     async with gate_for(tools, database) as gate:
-        _, token = await new_task(gate)
+        _, token = await new_task(gate, TOOLS)
 
         async def ready() -> None:
             await until(lambda: tools.calls)
@@ -351,7 +336,7 @@ async def test_hanging_up_during_the_decision_forwards_nothing(
     monkeypatch.setattr(Gatekeeper, "decide", slow_decide)
     tools = ToolServer()
     async with gate_for(tools, database) as gate:
-        _, token = await new_task(gate)
+        _, token = await new_task(gate, TOOLS)
         await hang_up_during(gate, token, "read_inbox", decided.wait)
         await asyncio.sleep(0.2)
         go_on.set()
@@ -362,7 +347,7 @@ async def test_hanging_up_during_the_decision_forwards_nothing(
 
 async def test_a_failing_tool_is_recorded_as_failed(database: str) -> None:
     async with gate_for(ToolServer(), database) as gate:
-        _, token = await new_task(gate)
+        _, token = await new_task(gate, TOOLS)
         async with agent(gate, token) as client:
             with pytest.raises(ToolError, match="no such account"):
                 await client.call_tool("broken")
@@ -378,7 +363,7 @@ async def test_an_error_inside_the_gate_forwards_nothing(
     monkeypatch.setattr(Gatekeeper, "decide", fail)
     tools = ToolServer()
     async with gate_for(tools, database) as gate:
-        _, token = await new_task(gate)
+        _, token = await new_task(gate, TOOLS)
         async with agent(gate, token) as client:
             with pytest.raises((ToolError, MCPError)) as caught:
                 await client.call_tool("read_inbox")
@@ -386,11 +371,24 @@ async def test_an_error_inside_the_gate_forwards_nothing(
     assert tools.calls == []
 
 
+async def test_a_problem_after_the_call_does_not_look_like_a_failed_call(
+    database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def fail(*_: Any) -> None:
+        raise RuntimeError("internal detail")
+
+    monkeypatch.setattr(Store, "finish_call", fail)
+    async with gate_for(ToolServer(), database) as gate:
+        _, token = await new_task(gate, TOOLS)
+        async with agent(gate, token) as client:
+            assert "Pay 100" in (await client.call_tool("read_inbox")).data
+
+
 @pytest.mark.parametrize("shadow", [False, True])
 async def test_without_a_store_nothing_is_forwarded(database: str, shadow: bool) -> None:
     tools = ToolServer()
     async with gate_for(tools, database, shadow=shadow) as gate:
-        _, token = await new_task(gate)
+        _, token = await new_task(gate, TOOLS)
         async with agent(gate, token) as client:
             with psycopg.connect(database, autocommit=True) as conn:
                 conn.execute("ALTER TABLE log RENAME TO log_away")
@@ -410,7 +408,7 @@ async def test_shadow_mode_forwards_and_logs_what_it_would_have_done(database: s
     async with gate_for(tools, database, shadow=True) as gate:
         _, token = await new_task(gate, {"pay": "human"})
         async with agent(gate, token) as client:
-            assert len(await client.list_tools()) == 4
+            assert len(await client.list_tools()) == 6
             await client.call_tool("pay", {"to": "Acme", "amount": 5})
             await client.call_tool("read_inbox")
     assert len(tools.calls) == 2
@@ -433,7 +431,7 @@ async def test_each_call_has_one_trace_without_argument_values(
     monkeypatch.setattr(gate.tracing, "_tracer", provider.get_tracer("test"))
     caplog.set_level(logging.DEBUG)
     async with gate_for(ToolServer(), database) as address:
-        _, token = await new_task(address)
+        _, token = await new_task(address, TOOLS)
         async with agent(address, token) as client:
             await client.call_tool("read_inbox")
             with pytest.raises(ToolError):

@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import ssl
 from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager, suppress
 from typing import Any
@@ -94,7 +95,12 @@ def _upstream(settings: Settings) -> ProxyClient[StreamableHttpTransport]:
     # The tool server gets the gate's own credential and nothing from the agent's connection. The
     # agent also cannot be asked for input during a call, since nobody would check its answer.
     return ProxyClient(
-        StreamableHttpTransport(settings.upstream_url, auth=settings.upstream_key),
+        StreamableHttpTransport(
+            settings.upstream_url,
+            auth=settings.upstream_key,
+            # Shared, because reading the certificates again for each call takes 4 ms.
+            verify=ssl.create_default_context(),
+        ),
         forward_incoming_headers=False,
         mode="auto",
         timeout=settings.upstream_timeout,

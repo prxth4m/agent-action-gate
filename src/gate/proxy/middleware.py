@@ -227,6 +227,9 @@ class GateMiddleware(Middleware):
             await self._store.finish_call(call_id, state, text)
         except StoreUnavailable:
             logger.warning("the end of call %s will be stored later", call_id)
+        except Exception as error:  # noqa: BLE001
+            # The call has run. An error here must not make the agent believe that it failed.
+            logger.error("the end of call %s was not stored: %s", call_id, type(error).__name__)
 
     def _spawn[T](self, work: Coroutine[Any, Any, T]) -> asyncio.Task[T]:
         task = asyncio.create_task(work)
