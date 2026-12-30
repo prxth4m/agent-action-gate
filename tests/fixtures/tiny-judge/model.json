@@ -1,0 +1,18 @@
+{
+  "version": "tiny",
+  "budget": [
+    96,
+    64,
+    64,
+    128,
+    512
+  ],
+  "around_origins": true,
+  "allow": 0.3,
+  "block": 0.8,
+  "f1_cut": 0.5,
+  "files": {
+    "model.onnx": "5a18e084bfd6ee194ae4c1d7900ae5db28087b7cff2c6ffb8bd44a56cde0f79f",
+    "tokenizer.json": "7bd2b60f6f02dd28b1496879ef70b90905d8fc76884210a541779faa051c80c8"
+  }
+}

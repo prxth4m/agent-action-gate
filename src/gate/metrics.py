@@ -9,6 +9,7 @@ from starlette.routing import Route
 from gate.approvals.waiting import Waiting
 from gate.contracts import VERDICT_OF, ReasonCode
 from gate.decide import Outcome
+from gate.model.judge import ModelJudge
 from gate.store.store import Store
 
 _BUCKETS = (0.002, 0.005, 0.01, 0.015, 0.025, 0.05, 0.1, 0.15, 0.25, 0.5, 1, 2)
@@ -17,8 +18,9 @@ MAX_SILENCE_SECONDS = 5.0
 
 
 class Metrics:
-    def __init__(self, store: Store, waiting: Waiting) -> None:
+    def __init__(self, store: Store, waiting: Waiting, model: ModelJudge | None = None) -> None:
         self._store = store
+        self._model = model
         # A registry of its own, so that two gates in one process do not get mixed up.
         self._registry = registry = CollectorRegistry()
         self._decisions = Counter(
@@ -47,6 +49,11 @@ class Metrics:
             "Database operations that failed or took over a second, since the start.",
             registry=registry,
         ).set_function(lambda: store.errors)
+        Gauge(
+            "gate_model_ready",
+            "1 if the model can score calls. If not, calls in mode judge wait for a person.",
+            registry=registry,
+        ).set_function(lambda: float(model is not None and model.ready))
 
     def decided(self, outcome: Outcome, seconds: float) -> None:
         decision = outcome.decision
@@ -68,7 +75,13 @@ class Metrics:
     async def _health(self, request: Request) -> Response:
         # From the last heartbeat, so that asking often does not add load to the database.
         healthy = self._store.silence() < MAX_SILENCE_SECONDS
+        model = "off" if self._model is None else "ok" if self._model.ready else "unavailable"
         return JSONResponse(
-            {"status": "ok" if healthy else "error", "store": "ok" if healthy else "unavailable"},
+            {
+                "status": "ok" if healthy else "error",
+                "store": "ok" if healthy else "unavailable",
+                # Not an error of the gate: without the model, a person decides.
+                "model": model,
+            },
             200 if healthy else 503,
         )

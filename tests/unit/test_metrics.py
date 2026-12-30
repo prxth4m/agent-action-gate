@@ -45,6 +45,7 @@ async def test_decisions_are_counted_without_names_an_agent_chose(database: str)
         "gate_decision_seconds_count 3.0",
         "gate_waiting_calls 0.0",
         "gate_store_errors 0.0",
+        "gate_model_ready 0.0",
     ):
         assert line in shown.splitlines()
     assert "chosen_by_the_agent" not in shown
@@ -53,7 +54,10 @@ async def test_decisions_are_counted_without_names_an_agent_chose(database: str)
 async def test_health_follows_the_database(database: str, monkeypatch: pytest.MonkeyPatch) -> None:
     async with serve(build_app(gate_settings(database, "http://127.0.0.1:9"))) as gate:
         healthy = await read(gate, "/healthz")
-        assert (healthy.status_code, healthy.json()) == (200, {"status": "ok", "store": "ok"})
+        assert (healthy.status_code, healthy.json()) == (
+            200,
+            {"status": "ok", "store": "ok", "model": "off"},
+        )
         monkeypatch.setattr("gate.metrics.MAX_SILENCE_SECONDS", 0.0)
         ill = await read(gate, "/healthz")
         assert (ill.status_code, ill.json()["store"]) == (503, "unavailable")

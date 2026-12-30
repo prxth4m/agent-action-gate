@@ -52,7 +52,7 @@ def build_app(
         hold_seconds=settings.hold_seconds,
         masked_keys=settings.masked_keys,
     )
-    metrics = Metrics(store, waiting)
+    metrics = Metrics(store, waiting, model)
     middleware = GateMiddleware(
         store, gatekeeper, waiting, metrics, hold_seconds=settings.hold_seconds
     )

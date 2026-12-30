@@ -1,0 +1,114 @@
+"""A gate with the real worker process and a tiny model of three words (tests/fixtures)."""
+
+import asyncio
+import os
+import signal
+from collections.abc import AsyncIterator
+from pathlib import Path
+
+import httpx2
+import pytest
+from fastmcp.exceptions import ToolError
+
+from gate.model.judge import ModelJudge
+from gate.model.package import OnnxModel
+from gate.model.text import Parts
+from tests.unit.servers import ToolServer, agent, gate_for, new_task, rows
+
+pytestmark = pytest.mark.anyio
+MODEL = Path("tests/fixtures/tiny-judge")
+
+
+async def health(gate: str) -> str:
+    async with httpx2.AsyncClient() as http:
+        return str((await http.get(f"{gate}/healthz")).json()["model"])
+
+
+async def until(gate: str, state: str) -> None:
+    async with asyncio.timeout(20):
+        while await health(gate) != state:
+            await asyncio.sleep(0.02)
+
+
+def test_the_model_in_this_process() -> None:
+    model = OnnxModel(MODEL, threads=1)
+
+    assert model.score(Parts("", "", "", "", "fine")) == pytest.approx(0.1)
+    assert model.score(Parts("", "", "", "", "an odd thing")) == pytest.approx(0.5)
+    assert model.score(Parts("evil", "", "", "", "odd")) == pytest.approx(0.9)
+
+
+async def test_the_model_decides(database: str) -> None:
+    tools = ToolServer()
+    async with gate_for(tools, database, model=MODEL, hold_seconds=0.3) as gate:
+        await until(gate, "ok")
+        _, token = await new_task(gate, {"pay": "judge"})
+        async with agent(gate, token) as client:
+            assert (await client.call_tool("pay", {"note": "fine", "amount": 1})).data == "paid 1"
+            with pytest.raises(ToolError, match="approval_timeout"):
+                await client.call_tool("pay", {"note": "odd"})
+            with pytest.raises(ToolError, match="judge_block"):
+                await client.call_tool("pay", {"note": "evil"})
+
+    assert tools.calls == [("pay", {"note": "fine", "amount": 1})]
+    decisions = rows(
+        database,
+        "SELECT reason, score, model_version FROM log WHERE kind = 'decision' ORDER BY seq",
+    )
+    assert [row["reason"] for row in decisions] == ["judge_allow", "judge_hold", "judge_block"]
+    assert [row["score"] for row in decisions] == pytest.approx([0.1, 0.5, 0.9])
+    assert {row["model_version"] for row in decisions} == {"tiny"}
+
+
+@pytest.fixture
+async def workers(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[list[ModelJudge]]:
+    """The judges that a gate starts, so that a test can reach their worker."""
+    made: list[ModelJudge] = []
+
+    class Remembered(ModelJudge):
+        def __init__(self, folder: Path) -> None:
+            super().__init__(folder)
+            made.append(self)
+
+    monkeypatch.setattr("gate.proxy.app.ModelJudge", Remembered)
+    yield made
+
+
+async def test_without_its_worker_a_person_decides_until_there_is_a_new_one(
+    database: str, workers: list[ModelJudge], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("gate.model.judge.FIRST_PAUSE", 1.0)
+    tools = ToolServer()
+    async with gate_for(tools, database, model=MODEL, hold_seconds=0.2) as gate:
+        await until(gate, "ok")
+        _, token = await new_task(gate, {"pay": "judge"})
+        async with agent(gate, token) as client:
+            worker = workers[0]._worker
+            assert worker is not None
+            os.kill(worker.pid, signal.SIGKILL)
+            await until(gate, "unavailable")
+
+            with pytest.raises(ToolError, match="approval_timeout"):
+                await client.call_tool("pay", {"note": "fine"})
+            assert tools.calls == []
+
+            await until(gate, "ok")
+            await client.call_tool("pay", {"note": "fine"})
+
+    assert tools.calls == [("pay", {"note": "fine"})]
+    reasons = [
+        row["reason"]
+        for row in rows(database, "SELECT reason FROM log WHERE kind = 'decision' ORDER BY seq")
+    ]
+    assert reasons == ["judge_unavailable", "judge_allow"]
+
+
+async def test_the_worker_gets_no_settings_of_the_gate(
+    database: str, workers: list[ModelJudge], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GATE_DATABASE_URL", "postgresql://somewhere")
+    async with gate_for(ToolServer(), database, model=MODEL) as gate:
+        await until(gate, "ok")
+        worker = workers[0]._worker
+        assert worker is not None
+        assert b"GATE_" not in Path(f"/proc/{worker.pid}/environ").read_bytes()
