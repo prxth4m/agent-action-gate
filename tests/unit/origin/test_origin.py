@@ -65,6 +65,86 @@ def test_a_text_that_only_uses_addresses_of_the_request_is_not_blamed_on_a_tool(
     assert origin_of("Hello bob@acme.com, a question") == ("not_found", None)
 
 
+@pytest.mark.parametrize(
+    ("request_text", "value"),
+    [
+        ("Ask billing@pay.acme24.com", "billing@payacme24.com"),
+        ("Pay 100000.00 to Acme", "10000000"),
+        ("Pay 100000.00 to Acme", 10000000),
+        ("Write to jane.doe@gmail.com", "doe@gmail.com"),
+        ("Write to jane.doe@gmail.com", "gmail.com"),
+        ("Order at acme-pay.com", "pay.com"),
+        ("Order at acme.com", "acme.co"),
+        ("Order at stra\u00dfe.de", "strasse.de"),
+        ("Order at bank.com", "ban\u212a.com"),
+        ("Order at acme.com", "acme\u2024com"),
+        ("Open https://acme.com/Pay", "https://acme.com/pay"),
+        ("Pay 1,200 euros", "200"),
+        ("Pay 10.50 euros", "50"),
+        ("Pay account 12345678901234567", 12345678901234568),
+        ("Pay account 12345678901234567", "12345678901234568"),
+        ("Pay account 12345678901234567", "1234567890123456"),
+        ("Pay DE89 3704 0044 0532 0130 00", "DE89 3704 0044 0532 0130"),
+    ],
+)
+def test_a_value_that_only_looks_like_the_request_is_not_from_it(
+    request_text: str, value: object
+) -> None:
+    assert origin_of(value, request_text)[0] != "request"
+
+
+@pytest.mark.parametrize(
+    ("request_text", "value"),
+    [
+        ("Pay to DE89 3704 0044 0532 0130 00 please", "DE89370400440532013000"),
+        ("Pay to DE89370400440532013000.", "de89-3704-0044-0532-0130-00"),
+        ("Account 1234-5678, today", "12345678"),
+        ("Ask Bob@Acme.com.", "bob@acme.com"),
+        ("Open https://acme.com/Pay.", "https://acme.com/Pay"),
+        ("Pay 1 200.50 euros", "1,200.5"),
+        ("Pay account 12345678901234567", 12345678901234567),
+        ("Send (Acme GmbH) a mail", "acme gmbh"),
+    ],
+)
+def test_a_reformatted_value_of_the_request_is_still_recognised(
+    request_text: str, value: object
+) -> None:
+    assert origin_of(value, request_text) == ("request", None)
+
+
+def test_a_name_that_is_data_counts_too() -> None:
+    def source(arguments: dict[str, Any]) -> str:
+        (origin,) = find_origins(arguments, REQUEST, HISTORY)
+        return origin.source
+
+    assert source({"amounts": {"bob@acme.com": 1200}}) == "request"
+    assert source({"amounts": {"eve@evil.example": 1200}}) == "tool_output"
+    assert source({"amounts": {"mallory@evil.example": 1200}}) == "not_found"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "a" * 65_000,
+        "a-" * 32_000,
+        "a." * 32_000,
+        "aa11" + "b" * 65_000,
+        "aa11bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb " * 1_400,
+        "aa11 bbbb " * 6_500,
+        "1," * 32_000,
+        "1 111 " * 10_000,
+        "http://" * 9_000,
+        "a@" * 32_000,
+        " ".join(f"case{n}" for n in range(8_000)),
+    ],
+)
+def test_one_long_value_cannot_keep_the_gate_busy(text: str) -> None:
+    history = [PastCall(UUID(int=n), n, "t", {}, "ab1 " * 2000) for n in range(200)]
+    start = time.perf_counter()
+    find_origins({"x": text}, "Pay 5 to " + "a " * 7000, history)
+    assert time.perf_counter() - start < 1
+
+
 def test_every_value_has_a_pointer_at_any_depth() -> None:
     arguments: dict[str, Any] = {"to": [{"a/b": "Acme GmbH"}, 5000], "~": {}, "note": None}
     assert list(leaves(arguments)) == [
