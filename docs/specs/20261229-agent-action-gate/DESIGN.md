@@ -111,7 +111,7 @@ In shadow mode such calls are forwarded and logged like all others.
 | `approvals` | `decision_seq` (unique), `deadline`, `answer`, `answered_at` | One conditional update makes the answer final. The `answer` entry in the log is written in the same transaction, before the call is forwarded |
 | `gates` | `id`, `last_seen` | Each gate writes a heartbeat every 2 s |
 
-**One chain, several writers:** a decision is added in a short transaction that first takes one advisory lock, reads the last hash, writes the row and commits. The model never runs while the lock is held. This limits how many decisions can be stored per second, so T-2 measures it first (A-4).
+**One chain, several writers:** decisions are added in a short transaction that first takes one advisory lock, reads the last hash, writes the rows and commits. Writes that wait at the same moment in one gate share such a transaction, each in its own savepoint (since 2026-12-30, ADR-0006). The model never runs while the lock is held. This limits how many decisions can be stored per second, so T-2 measures it first (A-4).
 
 **The way of a call** (`calls.forward_state`): `blocked`, or `forwarding` and then `done` or `failed`, or `waiting` for a person. An approval turns `waiting` into `approved`, and only the gate that holds the call can take it up, once. `not_forwarded` means that it certainly never left the gate, `unknown` that it may have run.
 
