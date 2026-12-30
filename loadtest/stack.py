@@ -5,6 +5,7 @@ The kill test and the capacity test use the same files that a user starts, not a
 
 import json
 import os
+import signal
 import subprocess
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
@@ -27,12 +28,13 @@ class Stack:
     secrets: Path
     settings: Mapping[str, str]
 
-    def compose(self, *args: str, given: str | None = None) -> str:
+    def compose(self, *args: str, given: str | None = None, interruptible: bool = True) -> str:
         files = [part for file in self.files for part in ("--file", file)]
         return _docker(
             *("compose", "--project-name", self.project, *files, "--profile", "two-gates", *args),
             settings=self.settings,
             given=given,
+            interruptible=interruptible,
         )
 
     def address(self, service: str) -> str:
@@ -99,10 +101,20 @@ def stack(
         running.compose("up", "--build" if build else "--no-build", "--detach", "--wait", *services)
         yield running
     finally:
-        running.compose("down", "--volumes", "--timeout", "1")
+        # A second Ctrl-C must not leave containers behind, which would disturb later tests.
+        before = signal.signal(signal.SIGINT, signal.SIG_IGN)
+        try:
+            running.compose("down", "--volumes", "--timeout", "1", interruptible=False)
+        finally:
+            signal.signal(signal.SIGINT, before)
 
 
-def _docker(*args: str, settings: Mapping[str, str] | None = None, given: str | None = None) -> str:
+def _docker(
+    *args: str,
+    settings: Mapping[str, str] | None = None,
+    given: str | None = None,
+    interruptible: bool = True,
+) -> str:
     done = subprocess.run(  # noqa: S603
         ["docker", *args],  # noqa: S607
         check=False,  # the message below says more
@@ -111,6 +123,7 @@ def _docker(*args: str, settings: Mapping[str, str] | None = None, given: str | 
         input=given,
         capture_output=True,
         text=True,
+        start_new_session=not interruptible,  # Ctrl-C reaches only the session of the terminal
     )
     if done.returncode:
         raise RuntimeError(f"docker {' '.join(args)}: {done.stderr[-2000:]}")

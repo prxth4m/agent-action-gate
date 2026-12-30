@@ -33,6 +33,8 @@ FILES = ("compose.yaml", "loadtest/compose.yaml")
 MEASURED = ("src", "ops", "loadtest", "compose.yaml", "Dockerfile", "pyproject.toml", "uv.lock")
 MODEL = ROOT / "models/judge/current"
 KEY = "key-of-the-tool-server"
+PROJECT = "^gate-[0-9a-f]{8}-"
+"""How the containers of loadtest/stack.py are called."""
 ATTEMPTS = 60
 """How often to look whether the machine is quiet, for 10 seconds each time."""
 logger = logging.getLogger("loadtest")
@@ -111,6 +113,16 @@ def wait_until_quiet(most: float) -> float:
     raise SystemExit("refused: other programs use the processors, so the figures would be wrong")
 
 
+def refuse_leftovers() -> None:
+    """Containers of an earlier test, for example after a crash, would take part unseen."""
+    names = "{{.Names}}"
+    found = output("docker", "ps", "--all", "--filter", f"name={PROJECT}", "--format", names)
+    projects = sorted({name[:13] for name in found.split()})
+    if projects:
+        commands = "\n".join(f"docker compose --project-name {p} down --volumes" for p in projects)
+        raise SystemExit(f"refused: containers of another test are there. Remove them:\n{commands}")
+
+
 def output(*command: str) -> str:
     done = subprocess.run(command, cwd=ROOT, check=True, capture_output=True, text=True)  # noqa: S603
     return done.stdout.strip()
@@ -169,6 +181,7 @@ def one_setup(
             raise SystemExit("refused: the image is not the one that the test began with")
         if changed(result["commit"]) and not result["other_files_than_the_commit"]:
             raise SystemExit("refused: a measured file was changed since the test began")
+        refuse_leftovers()
         others = wait_until_quiet(plan["most_others"])
         entry: dict[str, Any] = {"others_before": others, "aborted": aborted}
         parts[str(gates)] = entry
