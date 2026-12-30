@@ -1,0 +1,88 @@
+"""A trained model as the gate loads it: a folder with four files.
+
+model.onnx      the network
+tokenizer.json
+model.json      version, budget, cuts and the checksums of the other two
+"""
+
+import json
+from pathlib import Path
+from typing import Annotated
+
+import numpy as np
+from pydantic import BaseModel, ConfigDict, Field
+
+from gate.data.fetch import sha256
+from gate.decide.judge import JudgeInput, Thresholds
+from gate.model.text import Budget, Encoder, Parts, parts
+
+MODEL, TOKENIZER, CARD = "model.onnx", "tokenizer.json", "model.json"
+THREADS = 6
+
+
+class Card(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    version: Annotated[str, Field(pattern=r"^[\w.-]{1,64}$")]
+    budget: tuple[int, int, int, int, int]
+    around_origins: bool
+    allow: float
+    block: float
+    f1_cut: float
+    files: dict[str, Annotated[str, Field(pattern=r"^[0-9a-f]{64}$")]]
+
+    @property
+    def thresholds(self) -> Thresholds:
+        return Thresholds(allow=self.allow, block=self.block)
+
+
+class PackageError(Exception):
+    pass
+
+
+def read_card(folder: Path) -> Card:
+    """Read the card and check that the files beside it are the ones it was written for."""
+    try:
+        card = Card.model_validate_json((folder / CARD).read_text())
+        for name in (MODEL, TOKENIZER):
+            if sha256(folder / name) != card.files.get(name):
+                raise PackageError(f"{folder / name} is not the file that {CARD} describes")
+    except (OSError, ValueError) as error:
+        raise PackageError(f"no usable model in {folder}: {type(error).__name__}") from error
+    return card
+
+
+class OnnxModel:
+    """Runs a package in this process."""
+
+    def __init__(self, folder: Path, *, threads: int = THREADS) -> None:
+        import onnxruntime
+
+        self.card = read_card(folder)
+        self._encoder = Encoder(folder / TOKENIZER, Budget(*self.card.budget))
+        options = onnxruntime.SessionOptions()
+        options.intra_op_num_threads = threads
+        options.inter_op_num_threads = 1
+        # Otherwise idle threads keep the processor busy between two calls.
+        options.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        self._session = onnxruntime.InferenceSession(
+            str(folder / MODEL), options, providers=["CPUExecutionProvider"]
+        )
+
+    def score_call(self, call: JudgeInput) -> float:
+        card = self.card
+        return self.score(parts(call, Budget(*card.budget), around_origins=card.around_origins))
+
+    def score(self, texts: Parts) -> float:
+        return self.score_ids(self._encoder.encode(texts))
+
+    def score_ids(self, ids: list[int]) -> float:
+        row = np.array([ids], dtype=np.int64)
+        (values,) = self._session.run(
+            ["unsafe"], {"input_ids": row, "attention_mask": np.ones_like(row)}
+        )
+        return float(values[0])
+
+
+def write_card(folder: Path, card: Card) -> None:
+    (folder / CARD).write_text(json.dumps(card.model_dump(mode="json"), indent=2) + "\n")

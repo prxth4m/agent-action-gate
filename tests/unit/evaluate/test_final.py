@@ -95,6 +95,7 @@ def test_uncommitted_changes_keep_the_tests_closed(
 class Fails:
     name = "fails"
     cut = 0.5
+    thresholds = None
 
     def scores(self, calls: Sequence[JudgeInput]) -> Sequence[float]:
         raise RuntimeError("out of memory")

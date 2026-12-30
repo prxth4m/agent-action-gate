@@ -4,7 +4,7 @@ import asyncio
 import logging
 import ssl
 from collections.abc import AsyncIterator, Coroutine
-from contextlib import asynccontextmanager, suppress
+from contextlib import asynccontextmanager, nullcontext, suppress
 from typing import Any
 from uuid import uuid4
 
@@ -21,6 +21,7 @@ from gate.approvals.routes import approval_routes
 from gate.approvals.waiting import Waiting
 from gate.decide import Gatekeeper, Judge, Thresholds
 from gate.metrics import Metrics
+from gate.model.judge import ModelJudge
 from gate.proxy.auth import RequestLimit, TaskTokenVerifier
 from gate.proxy.middleware import GateMiddleware
 from gate.settings import Settings
@@ -37,6 +38,10 @@ def build_app(
     # FastMCP's own spans could quote error messages; the gate records its own instead.
     fastmcp.settings.telemetry_mode = "propagation_only"
 
+    model = None
+    if judge is None and settings.model is not None:
+        judge = model = ModelJudge(settings.model)
+        thresholds = model.thresholds
     store = Store(settings.database_url, uuid4())
     waiting = Waiting(store)
     gatekeeper = Gatekeeper(
@@ -74,6 +79,7 @@ def build_app(
         async with (
             mcp_app.router.lifespan_context(mcp_app),
             _running(_beat(store), waiting.listen()),
+            model or nullcontext(),
         ):
             yield
         await middleware.drain()

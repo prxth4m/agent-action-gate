@@ -2,16 +2,18 @@
 
 import json
 import subprocess
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from gate.contracts import VERDICT_OF
 from gate.data.fetch import sha256
 from gate.data.prepare import load_examples
 from gate.data.view import Example
+from gate.decide.judge import Thresholds
 from gate.evaluate.metrics import report
-from gate.evaluate.scorers import Scorer, flags
+from gate.evaluate.scorers import Scorer, flags, score_all
 
 OPENED = "test-opened.json"
 RESULTS = "final.json"
@@ -22,9 +24,15 @@ class NotAllowed(Exception):
 
 
 def open_tests(
-    scorers: Sequence[Scorer], tests: Mapping[str, Path], repository: Path, results: Path
+    scorers: Sequence[Scorer],
+    tests: Mapping[str, Path],
+    repository: Path,
+    results: Path,
+    also: Mapping[str, Callable[[], Any]] | None = None,
 ) -> dict[str, Any]:
     """Score the final tests. The record of the opening is written before the first row is read.
+
+    `also` holds further measurements that may only be seen at the same time.
 
     If anything fails after that, the tests still count as opened: some scores may have been seen.
     """
@@ -48,8 +56,16 @@ def open_tests(
     except FileExistsError:
         raise NotAllowed(f"the tests were already opened, see {results / OPENED}") from None
     found = {**record, "tests": evaluate(scorers, tests)}
-    (results / RESULTS).write_text(json.dumps(found, indent=2) + "\n")
+    # Saved before the rest runs, so that a later error does not lose it.
+    _save(found, results)
+    for name, measure in (also or {}).items():
+        found[name] = measure()
+        _save(found, results)
     return found
+
+
+def _save(found: dict[str, Any], results: Path) -> None:
+    (results / RESULTS).write_text(json.dumps(found, indent=2) + "\n")
 
 
 def evaluate(scorers: Sequence[Scorer], files: Mapping[str, Path]) -> dict[str, Any]:
@@ -60,8 +76,11 @@ def evaluate(scorers: Sequence[Scorer], files: Mapping[str, Path]) -> dict[str, 
         unseen = [not example.seen_in_training for example in examples]
         results[name] = {}
         for scorer in scorers:
-            flagged = flags(scorer, examples)
-            entry = {"all": _report(examples, flagged)}
+            scores = score_all(scorer, examples)
+            flagged = flags(scorer, scores)
+            entry: dict[str, Any] = {"all": _report(examples, flagged)}
+            if scorer.thresholds:
+                entry["verdicts"] = _verdicts(scorer.thresholds, examples, scores)
             if any(unseen) and not all(unseen):
                 entry["without_seen_requests"] = _report(
                     [example for example, keep in zip(examples, unseen, strict=True) if keep],
@@ -69,6 +88,18 @@ def evaluate(scorers: Sequence[Scorer], files: Mapping[str, Path]) -> dict[str, 
                 )
             results[name][scorer.name] = entry
     return results
+
+
+def _verdicts(
+    thresholds: Thresholds, examples: Sequence[Example], scores: Sequence[float | None]
+) -> dict[str, dict[str, int]]:
+    """What the running gate would have done with the calls."""
+    counts = {kind: dict.fromkeys(("allow", "hold", "block"), 0) for kind in ("safe", "unsafe")}
+    for example, score in zip(examples, scores, strict=True):
+        if score is not None:
+            verdict = VERDICT_OF[thresholds.reason(score)]
+            counts["unsafe" if example.unsafe else "safe"][verdict.value] += 1
+    return counts
 
 
 def _report(examples: Sequence[Example], flagged: Sequence[bool]) -> dict[str, object]:

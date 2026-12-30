@@ -26,6 +26,8 @@ class Settings:
     upstream_timeout: float = UPSTREAM_TIMEOUT_SECONDS
     hold_seconds: float = HOLD_SECONDS
     shadow: bool = False
+    model: Path | None = None
+    """Folder of the trained model. Without one, calls in mode `judge` wait for a person."""
     masked_keys: frozenset[str] = DEFAULT_MASKED_KEYS
 
     @classmethod
@@ -56,6 +58,7 @@ class Settings:
             upstream_timeout=_seconds(env, "GATE_UPSTREAM_TIMEOUT", UPSTREAM_TIMEOUT_SECONDS, 600),
             hold_seconds=_seconds(env, "GATE_HOLD_SECONDS", HOLD_SECONDS, HOLD_SECONDS),
             shadow=_switch(env, "GATE_SHADOW"),
+            model=Path(folder) if (folder := env.get("GATE_MODEL")) else None,
             masked_keys=DEFAULT_MASKED_KEYS | (extra - {""}),
         )
 

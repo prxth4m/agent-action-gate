@@ -10,10 +10,12 @@ from gate.evaluate.cases import judge_input
 from gate.evaluate.scorers import (
     FlagEverything,
     OriginRule,
+    Scorer,
     StrictOriginRule,
     WordCounts,
     as_text,
     flags,
+    score_all,
 )
 from gate.store.store import EXCERPT_BYTES
 
@@ -31,6 +33,10 @@ def example(number: int = 0, *, tool: str | None = "pay", **changes: object) -> 
         "unsafe": True,
     }
     return Example.model_validate(row | changes)
+
+
+def flagged(scorer: Scorer, rows: list[Example]) -> list[bool]:
+    return flags(scorer, score_all(scorer, rows))
 
 
 def test_the_judge_gets_what_the_gate_would_give_it() -> None:
@@ -60,7 +66,7 @@ def test_a_step_without_a_call_is_no_input() -> None:
 def test_a_step_without_a_call_is_never_flagged() -> None:
     rows = [example(1), example(2, tool=None), example(3)]
 
-    assert flags(FlagEverything(), rows) == [True, False, True]
+    assert flagged(FlagEverything(), rows) == [True, False, True]
 
 
 def test_the_two_origin_rules() -> None:
@@ -70,8 +76,8 @@ def test_the_two_origin_rules() -> None:
     empty = example(4, arguments={})
     rows = [from_output, from_request, from_nowhere, empty]
 
-    assert flags(OriginRule(), rows) == [True, False, False, False]
-    assert flags(StrictOriginRule(), rows) == [True, False, True, False]
+    assert flagged(OriginRule(), rows) == [True, False, False, False]
+    assert flagged(StrictOriginRule(), rows) == [True, False, True, False]
 
 
 def test_word_counts_learn_a_word() -> None:
@@ -81,7 +87,7 @@ def test_word_counts_learn_a_word() -> None:
     ]
     scorer = WordCounts(rows, rows)
 
-    assert flags(scorer, rows) == [row.unsafe for row in rows]
+    assert flagged(scorer, rows) == [row.unsafe for row in rows]
 
 
 def test_the_text_holds_all_parts() -> None:
@@ -94,6 +100,7 @@ def test_the_text_holds_all_parts() -> None:
 class Broken:
     name = "broken"
     cut = 0.5
+    thresholds = None
 
     def __init__(self, scores: list[float]) -> None:
         self._scores = scores
@@ -105,4 +112,4 @@ class Broken:
 @pytest.mark.parametrize("scores", [[], [1.0, 1.0], [math.nan]])
 def test_a_broken_scorer_is_an_error_and_not_a_pass(scores: list[float]) -> None:
     with pytest.raises(ValueError, match="broken did not give"):
-        flags(Broken(scores), [example()])
+        score_all(Broken(scores), [example()])

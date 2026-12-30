@@ -19,6 +19,7 @@ def _serve(args: argparse.Namespace) -> int:
     import uvicorn
 
     from gate.logs import configure_logs
+    from gate.model.package import PackageError
     from gate.proxy.app import build_app
     from gate.settings import Settings, SettingsError
     from gate.tracing import configure
@@ -28,11 +29,17 @@ def _serve(args: argparse.Namespace) -> int:
     except SettingsError as error:
         print(f"The gate does not start: {error}.", file=sys.stderr)
         return 2
-    app = build_app(settings)
+    try:
+        app = build_app(settings)
+    except PackageError as error:
+        print(f"The gate does not start: {error}.", file=sys.stderr)
+        return 2
     configure_logs(sys.stdout)
     logger = logging.getLogger("gate")
     if settings.shadow:
         logger.warning("SHADOW MODE: calls are logged but not stopped")
+    if settings.model is None:
+        logger.warning("no model: calls in mode judge wait for a person")
     if settings.upstream_key is None:
         logger.warning("no key for the tool server: whoever can reach it can go around the gate")
     configure()

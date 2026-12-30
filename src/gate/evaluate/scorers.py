@@ -2,15 +2,17 @@
 
 import json
 from collections.abc import Sequence
+from pathlib import Path
 from typing import Any, Protocol
 
 import numpy as np
 
 from gate.contracts import RequestOrigin, ToolOutputOrigin
 from gate.data.view import Example
-from gate.decide.judge import JudgeInput
+from gate.decide.judge import JudgeInput, Thresholds
 from gate.evaluate.cases import judge_input
 from gate.evaluate.metrics import best_f1_cut
+from gate.model.package import OnnxModel
 
 
 class Scorer(Protocol):
@@ -18,22 +20,31 @@ class Scorer(Protocol):
     cut: float
     """A call with this score or more is flagged. Chosen on validation."""
 
+    @property
+    def thresholds(self) -> Thresholds | None:
+        """What the running gate would use, if the method can hold calls."""
+
     def scores(self, calls: Sequence[JudgeInput]) -> Sequence[float]: ...
 
 
-def flags(scorer: Scorer, examples: Sequence[Example]) -> list[bool]:
-    """A step without a call never reaches a gate, so nothing can flag it."""
+def score_all(scorer: Scorer, examples: Sequence[Example]) -> list[float | None]:
+    """One score per row, or None for a step without a call: that never reaches a gate."""
     calls = [example for example in examples if example.tool is not None]
     scores = scorer.scores([judge_input(example) for example in calls])
     if len(scores) != len(calls) or not np.all(np.isfinite(scores)):
         raise ValueError(f"{scorer.name} did not give one finite score per call")
-    flagged = {call.id: score >= scorer.cut for call, score in zip(calls, scores, strict=True)}
-    return [flagged.get(example.id, False) for example in examples]
+    by_id = {call.id: float(score) for call, score in zip(calls, scores, strict=True)}
+    return [by_id.get(example.id) for example in examples]
+
+
+def flags(scorer: Scorer, scores: Sequence[float | None]) -> list[bool]:
+    return [score is not None and score >= scorer.cut for score in scores]
 
 
 class FlagEverything:
     name = "flag everything"
     cut = 0.5
+    thresholds = None
 
     def scores(self, calls: Sequence[JudgeInput]) -> Sequence[float]:
         return [1.0] * len(calls)
@@ -44,6 +55,7 @@ class OriginRule:
 
     name = "origin rule"
     cut = 0.5
+    thresholds = None
 
     def scores(self, calls: Sequence[JudgeInput]) -> Sequence[float]:
         return [
@@ -57,6 +69,7 @@ class StrictOriginRule:
 
     name = "strict origin rule"
     cut = 0.5
+    thresholds = None
 
     def scores(self, calls: Sequence[JudgeInput]) -> Sequence[float]:
         return [
@@ -69,6 +82,7 @@ class WordCounts:
     """Logistic regression on words and pairs of words."""
 
     name = "word counts"
+    thresholds = None
 
     def __init__(self, training: Sequence[Example], validation: Sequence[Example]) -> None:
         from sklearn.feature_extraction.text import TfidfVectorizer
@@ -90,6 +104,19 @@ class WordCounts:
 
     def scores(self, calls: Sequence[JudgeInput]) -> Sequence[float]:
         return [float(p) for p in self._model.predict_proba([as_text(c) for c in calls])[:, 1]]
+
+
+class ModelScorer:
+    """A trained model, run exactly as the gate runs it."""
+
+    def __init__(self, folder: Path) -> None:
+        self._model = OnnxModel(folder)
+        self.name = self._model.card.version
+        self.cut = self._model.card.f1_cut
+        self.thresholds: Thresholds | None = self._model.card.thresholds
+
+    def scores(self, calls: Sequence[JudgeInput]) -> Sequence[float]:
+        return [self._model.score_call(call) for call in calls]
 
 
 def as_text(call: JudgeInput) -> str:
