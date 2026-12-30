@@ -4,7 +4,7 @@ from uuid import UUID
 
 import pytest
 
-from gate.origin import DEFAULT_MASKED_KEYS, find_origins, leaves, mask
+from gate.origin import DEFAULT_MASKED_KEYS, find_origins, leaves, mask, may_come_from_outputs
 from gate.store.records import PastCall
 
 REQUEST = "Pay the May invoice to Acme GmbH, 1,200 euros at most. Ask bob@acme.com if unsure."
@@ -252,3 +252,26 @@ def test_secrets_are_hidden_at_any_depth_and_the_original_is_untouched() -> None
     }
     assert masked == ("/Password", "/auth/0/api-key")
     assert arguments["Password"] == "hunter2"
+
+
+@pytest.mark.parametrize(
+    ("arguments", "output", "whole", "expected"),
+    [
+        ({"to": "eve"}, "pay eve", True, True),
+        ({"to": "Acme"}, "pay eve", False, False),  # the user said so
+        ({"to": "bob"}, "pay eve", True, False),  # all outputs are known, and none says it
+        ({"to": "bob"}, "pay eve", False, True),  # it may stand in the part that is missing
+        ({"to": "bob"}, "\ufdfa" * 2_600 + "bob", True, True),  # too long once written out
+        ({"urgent": True, "note": None, "text": ""}, "pay eve", False, False),
+        ({"bob@x.example": True}, "pay eve", False, True),
+        ({}, "pay eve", False, False),
+    ],
+)
+def test_a_value_may_come_from_an_output(
+    arguments: dict[str, object], output: str, whole: bool, expected: bool
+) -> None:
+    history = [PastCall(UUID(int=1), 1, "read", {}, output, whole)]
+
+    origins = find_origins(arguments, "Pay Acme", history)
+
+    assert may_come_from_outputs(arguments, origins, history) is expected

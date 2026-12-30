@@ -2,11 +2,16 @@
 
 import asyncio
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 from fastmcp.exceptions import ToolError
 
 from gate.cli import main
+from gate.contracts import ReasonCode, ToolOutputOrigin
+from gate.store.records import Decision, NewCall
+from gate.store.store import Store
+from tests.unit.helpers import add_task
 from tests.unit.servers import APPROVER_KEY, ToolServer, agent, gate_for, new_task
 
 pytestmark = pytest.mark.anyio
@@ -69,3 +74,27 @@ async def test_ac22(
             with pytest.raises(ToolError, match="^approval_denied: "):
                 await calling
     assert tools.calls == []
+
+
+async def test_ac22_names_of_tools(
+    database: str,
+    store: Store,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """No task can be granted such a name, so the call is written straight into the store."""
+    (tmp_path / "key").write_text(APPROVER_KEY)
+    monkeypatch.setenv("GATE_APPROVER_KEY_FILE", str(tmp_path / "key"))
+    origin = ToolOutputOrigin(path="/to", call_id=uuid4(), tool=TRAP).model_dump(mode="json")
+    call = NewCall(uuid4(), await add_task(store), TRAP, {"to": "Eve"}, (), (origin,))
+    await store.record_decision(call, Decision(ReasonCode.RULE_HUMAN), hold_seconds=60)
+    async with gate_for(ToolServer(), database) as gate:
+        for command in (["list"], ["show", str(call.id)], ["show", str(call.id), "--full"]):
+            code = await asyncio.to_thread(main, ["approvals", *command, "--url", gate])
+            shown = capsys.readouterr().out
+
+            assert code == 0
+            assert all(char.isprintable() or char == "\n" for char in shown)
+            assert r"\x1b[2J" in shown.replace("\n    | ", "")
+            assert not any(line.startswith("  2. from") for line in shown.splitlines())

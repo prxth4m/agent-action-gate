@@ -26,8 +26,10 @@ class Listener:
 @pytest.mark.anyio
 async def test_a_thought_changes_nothing(database: str) -> None:
     judge = Listener()
+    limits = Thresholds(allow=0.5, block=0.9)
+    # Shadow mode, because the payment would wait for a person: its account is from the inbox.
     async with gate_for(
-        ToolServer(), database, judge=judge, thresholds=Thresholds(allow=0.5, block=0.9)
+        ToolServer(), database, judge=judge, thresholds=limits, shadow=True
     ) as gate:
         for meta in (None, {"thought": THOUGHT, "example.com/reasoning": [THOUGHT]}):
             _, token = await new_task(gate, {"read_inbox": "judge", "pay": "judge"})

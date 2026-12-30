@@ -28,6 +28,7 @@ OPENED = "test-opened.json"
 SCORES = "final-scores"
 ROWS = "rows.json"
 MEAN = "mean of the seeds"
+ALONE = " without the origin rule"
 
 
 logger = logging.getLogger("gate.evaluate")
@@ -165,6 +166,11 @@ def scores_of(folder: Path, part: str, scorer: str) -> list[Scored | None]:
     ]
 
 
+def without_rule(scored: Scored | None) -> Scored | None:
+    """What the model alone says, without the rule about values from outputs."""
+    return scored and scored._replace(from_output=False)
+
+
 def limits_of(record: dict[str, Any], part: str, scorer: str) -> Limits:
     known = record["scorers"][part][scorer]
     zones = known["thresholds"]
@@ -191,6 +197,9 @@ def tables(
         }
         if limits.thresholds:
             found[name]["verdicts"] = _verdicts(limits.thresholds, examples, scores)
+            found[name][f"verdicts{ALONE}"] = _verdicts(
+                limits.thresholds, examples, [without_rule(scored) for scored in scores]
+            )
     if seeds:
         found[MEAN] = {}
         for which, keep in kept.items():

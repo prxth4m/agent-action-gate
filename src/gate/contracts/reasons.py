@@ -20,7 +20,8 @@ class ReasonCode(StrEnum):
     JUDGE_PARTIAL = "judge_partial"
     """The model would allow the call, but did not see all of it, or the task has a policy."""
     JUDGE_ORIGIN = "judge_origin"
-    """The model would allow the call, but it uses a value from an output that the user never gave."""
+    """The model would allow the call, but a value of it stands in an output and not in the request,
+    or is found nowhere while a part of an earlier output is not known to the gate."""
     JUDGE_UNAVAILABLE = "judge_unavailable"
     TOOL_NOT_GRANTED = "tool_not_granted"
     CALL_TOO_LARGE = "call_too_large"

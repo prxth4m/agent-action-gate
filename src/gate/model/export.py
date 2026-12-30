@@ -16,7 +16,7 @@ from torch import Tensor, nn
 from gate.contracts import ReasonCode
 from gate.data.fetch import sha256
 from gate.data.view import Example
-from gate.decide.judge import Thresholds, takes_from_outputs
+from gate.decide.judge import Thresholds
 from gate.evaluate.cases import judge_input
 from gate.evaluate.metrics import best_f1_cut, report
 from gate.model.config import ThresholdRule, Variant
@@ -24,6 +24,7 @@ from gate.model.network import Network
 from gate.model.package import MODEL, TOKENIZER, Card, OnnxModel, write_card
 from gate.model.text import Encoder
 from gate.model.train import Row, predict, rows
+from gate.origin import may_come_from_outputs
 
 MOST_DIFFERENCE = 0.001
 MOST_F1_LOST = 0.01
@@ -122,7 +123,8 @@ def export(
     (full if chosen == "small" else small).unlink()
     card = _card(target, variant, version, zones, found[chosen].cut)
     write_card(target, card)
-    from_output = [takes_from_outputs(judge_input(row).origins) for row in validation]
+    calls = [judge_input(row) for row in validation]
+    from_output = [may_come_from_outputs(c.arguments, c.origins, c.history) for c in calls]
     reasons = [
         zones.reason(score, row.whole, outside)
         for score, row, outside in zip(scores, data, from_output, strict=True)

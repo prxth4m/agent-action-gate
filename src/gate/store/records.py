@@ -46,6 +46,8 @@ class PastCall:
     arguments: dict[str, Any] | None
     """None if the arguments of later calls already fill the history."""
     result_excerpt: str | None
+    whole: bool = True
+    """False if text is missing here: from the end of this result, or from calls before it."""
 
 
 @dataclass(frozen=True, slots=True)

@@ -170,16 +170,21 @@ def _folded(text: str) -> str:
 
 
 @lru_cache(maxsize=500)  # at most about 64 MB
-def _prepared(output: str) -> tuple[str, str]:
-    """An output as it is compared, with and without separators. Each call of a task needs all."""
-    folded = ""
+def _prepared(output: str) -> tuple[str, str, bool]:
+    """An output as it is compared, with and without separators, and whether that is all of it.
+
+    Each call of a task needs all outputs, so the results are kept.
+    """
+    folded, whole = "", True
     for start in range(0, len(output), _PIECE):
         # Some single characters become eighteen, so the length is limited again.
         if len(folded) >= MAX_FOLDED:
+            whole = False
             break
         folded += unicodedata.normalize("NFKC", output[start : start + _PIECE]).casefold()
+    whole = whole and len(folded) <= MAX_FOLDED
     folded = _SPACE.sub(" ", folded[:MAX_FOLDED].replace(_END, " ")).strip()
-    return folded, _SEPARATORS.sub("", folded)
+    return folded, _SEPARATORS.sub("", folded), whole
 
 
 class _Outputs:
@@ -296,6 +301,27 @@ def find_origins(
         if index < MAX_VALUES
         else UnknownOrigin(path=path)
         for index, (path, names, value) in enumerate(_leaves(arguments, "", ()))
+    )
+
+
+def may_come_from_outputs(
+    arguments: dict[str, Any], origins: Sequence[Origin], history: Sequence[PastCall]
+) -> bool:
+    """Whether the call uses a value that a tool's output gave and the user did not.
+
+    That is how an injected instruction reaches a call. The text of an attack can mislead a model,
+    but it cannot change where a value stands. If the search did not see all text of all outputs, a
+    value found nowhere may stand in the rest: an attacker chooses where in a text to put it.
+    """
+    if any(isinstance(origin, ToolOutputOrigin) for origin in origins):
+        return True
+    unknown = {origin.path for origin in origins if isinstance(origin, UnknownOrigin)}
+    says_something = any(
+        path in unknown and (names or not (value is None or isinstance(value, bool) or value == ""))
+        for path, names, value in _leaves(arguments, "", ())
+    )
+    return says_something and not all(
+        call.whole and _prepared(call.result_excerpt or "")[2] for call in history
     )
 
 

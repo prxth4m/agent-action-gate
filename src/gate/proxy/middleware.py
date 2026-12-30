@@ -221,7 +221,7 @@ class GateMiddleware(Middleware):
     ) -> ToolResult:
         """Send a call to the tool server. The only caller of `call_next` for tool calls."""
         # Unless the tool server answers, nobody can know whether the call ran.
-        state, text = ForwardState.UNKNOWN, None
+        state, text, whole = ForwardState.UNKNOWN, None, True
         try:
             with span("gate.forward"):
                 _keep_only_known_metadata(context)
@@ -238,15 +238,17 @@ class GateMiddleware(Middleware):
                 state = ForwardState.FAILED
                 raise ToolError("The tool asked for more input, which the gate cannot check.")
             state = ForwardState.FAILED if result.is_error else ForwardState.DONE
-            text = _text_of(result)
+            text, whole = _text_of(result)
             return result
         finally:
             # Written before the agent gets the result, so that its next call can be judged by it.
-            await asyncio.shield(self._spawn(self._report(call_id, state, text)))
+            await asyncio.shield(self._spawn(self._report(call_id, state, text, whole)))
 
-    async def _report(self, call_id: UUID, state: ForwardState, text: str | None) -> None:
+    async def _report(
+        self, call_id: UUID, state: ForwardState, text: str | None, whole: bool
+    ) -> None:
         try:
-            await self._store.finish_call(call_id, state, text)
+            await self._store.finish_call(call_id, state, text, whole=whole)
         except StoreUnavailable:
             logger.warning("the end of call %s will be stored later", call_id)
         except Exception as error:  # noqa: BLE001
@@ -298,20 +300,30 @@ async def _client_has_left() -> bool:
     return await request.is_disconnected()
 
 
-def _text_of(result: ToolResult) -> str:
-    parts = [
-        block.text if isinstance(block, mt.TextContent) else f"[{block.type}]"
-        for block in result.content
-    ]
+def _text_of(result: ToolResult) -> tuple[str, bool]:
+    """All text that the agent gets, and whether there is anything else, such as an image."""
+    parts, whole = [], True
+    for block in result.content:
+        match block:
+            case mt.TextContent():
+                parts.append(block.text)
+            case mt.EmbeddedResource(resource=mt.TextResourceContents() as resource):
+                parts.append(f"{resource.uri}\n{resource.text}")
+            case mt.ResourceLink():
+                said = (block.uri, block.name, block.title, block.description)
+                parts.append("\n".join(str(text) for text in said if text))
+            case _:
+                parts.append(f"[{block.type}]")
+                whole = False
     text = "\n".join(parts)
     structured = result.structured_content
     if structured is None or structured == {"result": text}:
-        return text
+        return text, whole
     with suppress(ValueError, RecursionError):  # most tools send the same data twice
         same = json.loads(text)
         if structured in (same, {"result": same}):
-            return text
-    return "\n".join([*parts, json.dumps(structured, ensure_ascii=False)])
+            return text, whole
+    return "\n".join([*parts, json.dumps(structured, ensure_ascii=False)]), whole
 
 
 def _log(outcome: Outcome, tool: str, seconds: float) -> None:

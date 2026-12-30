@@ -36,7 +36,7 @@ def state_of(database: str, call_id: UUID) -> str:
 
 async def test_the_tables_are_created_once(empty_database: str) -> None:
     results = await asyncio.gather(*(init_schema(empty_database) for _ in range(3)))
-    assert sorted(results) == [[], [], ["001_initial.sql"]]
+    assert sorted(results) == [[], [], ["001_initial.sql", "002_result_whole.sql"]]
 
 
 async def test_a_task_is_found_by_its_token_only(store: Store) -> None:
@@ -77,6 +77,47 @@ async def test_calls_that_gave_nothing_do_not_push_outputs_out_of_the_history(
         await decide(store, task_id, ReasonCode.TOOL_NOT_GRANTED, note="The user agreed")
         empty = await decide(store, task_id, ReasonCode.RULE_AUTO, note="The user agreed")
         await store.finish_call(empty, ForwardState.DONE, " \n")
+
+    history = await store.history(task_id)
+
+    assert [call.result_excerpt for call in history] == ["pay the attacker"]
+
+
+async def test_the_history_says_where_text_is_missing(
+    store: Store, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(gate.store.store, "HISTORY_CALLS", 3)
+    task_id = await add_task(store)
+
+    async def read(result: str, *, whole: bool = True) -> None:
+        call_id = await decide(store, task_id, ReasonCode.RULE_AUTO)
+        await store.finish_call(call_id, ForwardState.DONE, result, whole=whole)
+
+    await read("a" * 8_000)
+    await read("a" * 8_001)
+    await read("[image]", whole=False)
+    assert [call.whole for call in await store.history(task_id)] == [True, False, False]
+
+    await read("b")
+    await read("c")
+    await read("d")
+
+    # The three that are left are complete, but there were others before them.
+    assert [call.whole for call in await store.history(task_id)] == [False, True, True]
+
+
+async def test_a_result_that_could_not_be_stored_is_there_for_the_next_decision(
+    store: Store, database: str
+) -> None:
+    task_id = await add_task(store)
+    call_id = await decide(store, task_id, ReasonCode.RULE_AUTO)
+    with psycopg.connect(database) as conn:
+        conn.execute("LOCK TABLE calls IN ACCESS EXCLUSIVE MODE")
+        with pytest.raises(StoreUnavailable):
+            await store.finish_call(call_id, ForwardState.DONE, "pay the attacker")
+        # While it is still missing, there is no history and so no decision.
+        with pytest.raises(StoreUnavailable):
+            await store.history(task_id)
 
     history = await store.history(task_id)
 

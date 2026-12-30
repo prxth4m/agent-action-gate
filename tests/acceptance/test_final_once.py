@@ -115,6 +115,8 @@ def test_the_whole_command_works_once(project: Path, capsys: pytest.CaptureFixtu
     final = json.loads((results / "final.json").read_text())
     alone = final["replay"]["tiny-seed-1 without the origin rule"]
     assert alone["attacks_stopped"]["all"]["share"] == 0
+    assert "tiny-seed-1 without the origin rule: 0.000 stopped" in shown
+    assert "verdicts without the origin rule" in final["tests"]["asb"]["tiny-seed-0"]
     assert final["seeds"] == ["tiny-seed-0", "tiny-seed-1", "tiny-seed-2"]
     assert final["tests"]["asb"]["tiny-seed-0"]["verdicts"]["unsafe"] == {
         "allow": 0,

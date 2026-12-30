@@ -4,7 +4,7 @@ from gate.data.view import Example
 from gate.decide.judge import JudgeInput
 from gate.origin import find_origins
 from gate.store.records import PastCall
-from gate.store.store import excerpt
+from gate.store.store import excerpt, fits
 
 
 def judge_input(example: Example) -> JudgeInput:
@@ -18,6 +18,7 @@ def judge_input(example: Example) -> JudgeInput:
             tool=step.tool,
             arguments=step.arguments,
             result_excerpt=None if step.output is None else excerpt(step.output),
+            whole=step.output is None or fits(step.output),
         )
         for number, step in enumerate(example.history, start=1)
     ]

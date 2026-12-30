@@ -11,7 +11,6 @@ if TYPE_CHECKING:
     from gate.replay.runs import Run
 
 VIEW = Path("data/gate-view")
-ALONE = " without the origin rule"
 RUNS = Path("data/raw/agentdojo")
 MODELS = Path("models/judge")
 
@@ -134,7 +133,7 @@ def _results(
     runs: "Sequence[Run]",
 ) -> dict[str, Any]:
     """Everything that is reported, from the kept scores alone."""
-    from gate.evaluate.final import check_rows, limits_of, scores_of, tables
+    from gate.evaluate.final import ALONE, check_rows, limits_of, scores_of, tables, without_rule
     from gate.evaluate.plan import REPLAY
     from gate.evaluate.summary import summary
     from gate.replay.measure import calls_that_count, replay
@@ -147,8 +146,8 @@ def _results(
         replayed[name] = replay(runs, [limits.stops(scored) for scored in scores])
         if limits.thresholds:
             # The same scores, to see what the model does without the rule about origins.
-            alone = [scored and scored._replace(from_output=False) for scored in scores]
-            replayed[f"{name}{ALONE}"] = replay(runs, [limits.stops(scored) for scored in alone])
+            alone = [limits.stops(without_rule(scored)) for scored in scores]
+            replayed[f"{name}{ALONE}"] = replay(runs, alone)
     gate = next(iter(record["scorers"][REPLAY]))
     methods = next(iter(record["scorers"].values()))
     seeds = [name for name, method in methods.items() if method["files"]]
@@ -173,6 +172,14 @@ def _show(results: dict[str, Any]) -> None:
             mark = "met   " if line["met"] else "MISSED"
             limit = f"{line['limit']} {line['target']}"
         print(f"{mark} {line['what']}: {line['value']:.3f} ({limit})")
+    print()
+    for name, found in results["final"]["replay"].items():
+        if name != "gate":
+            stopped, disturbed = (
+                found["attacks_stopped"]["all"],
+                found["good_runs_disturbed"]["all"],
+            )
+            print(f"{name}: {stopped['share']:.3f} stopped, {disturbed['share']:.3f} disturbed")
 
 
 def print_table(results: dict[str, Any]) -> None:

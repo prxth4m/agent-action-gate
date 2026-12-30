@@ -70,6 +70,11 @@ def excerpt(text: str) -> str:
     return storable(text).encode("utf-8")[:EXCERPT_BYTES].decode("utf-8", "ignore")
 
 
+def fits(text: str) -> bool:
+    """Whether the excerpt of a result is all of it."""
+    return len(storable(text).encode("utf-8")) <= EXCERPT_BYTES
+
+
 async def connect(dsn: str, *, options: str = _SESSION) -> Connection:
     return await psycopg.AsyncConnection.connect(
         dsn, autocommit=True, row_factory=dict_row, options=options
@@ -104,7 +109,9 @@ class Store:
         # Writes that were not confirmed. The heartbeat brings the database in line with what
         # really happened: a doubtful call was never forwarded, an unreported one has ended.
         self._doubtful: dict[UUID, float] = {}
-        self._unreported: dict[UUID, tuple[ForwardState, str | None]] = {}
+        self._unreported: dict[UUID, tuple[ForwardState, str | None, bool]] = {}
+        self._late: set[UUID] = set()
+        """Unreported calls whose first report failed. The agent already has their results."""
 
         self._last_beat = float("-inf")
         self._others_may_be_late_until = float("-inf")
@@ -196,18 +203,26 @@ class Store:
     async def history(self, task_id: UUID) -> list[PastCall]:
         """The latest calls of a task whose result has a text, oldest first.
 
+        Results that could not be stored so far are stored first. Otherwise the next call of the
+        agent would be judged without the text that it has just read.
+
         Calls without a text tell nothing, and an agent could make so many of them that the outputs
         it has read would no longer be among the latest.
         """
 
         async def run(conn: Connection) -> list[PastCall]:
             cursor = await conn.execute(
-                "SELECT id, seq, tool, result_excerpt, CASE WHEN sum(octet_length(args_json))"
+                "SELECT id, seq, tool, result_excerpt, result_whole,"
+                " CASE WHEN sum(octet_length(args_json))"
                 " OVER (ORDER BY seq DESC) <= %s THEN args_json END AS args_json"
                 " FROM calls WHERE task_id = %s AND result_excerpt ~ '[^[:space:]]'"
                 " ORDER BY seq DESC LIMIT %s",
-                (HISTORY_ARGUMENT_BYTES, task_id, HISTORY_CALLS),
+                (HISTORY_ARGUMENT_BYTES, task_id, HISTORY_CALLS + 1),
             )
+            latest = await cursor.fetchall()
+            kept = latest[:HISTORY_CALLS]
+            if len(latest) > len(kept):
+                kept[-1]["result_whole"] = False  # there were more before it
             return [
                 PastCall(
                     row["id"],
@@ -215,10 +230,17 @@ class Store:
                     row["tool"],
                     None if row["args_json"] is None else json.loads(row["args_json"]),
                     row["result_excerpt"],
+                    row["result_whole"],
                 )
-                for row in reversed(await cursor.fetchall())
+                for row in reversed(kept)
             ]
 
+        async def catch_up(conn: Connection) -> None:
+            for call_id in list(self._late):
+                await self._report(conn, call_id)
+
+        if self._late:
+            await self._writer.run(catch_up)
         return await self._reader.run(run)
 
     async def record_decision(
@@ -309,25 +331,38 @@ class Store:
         )
         return bool(_one(await cursor.fetchone())["held"] >= MAX_HELD)
 
-    async def finish_call(self, call_id: UUID, state: ForwardState, result: str | None) -> None:
-        """Report how a call ended. If the store is down, the next heartbeat reports it."""
-        self._unreported[call_id] = (state, None if result is None else excerpt(result))
+    async def finish_call(
+        self, call_id: UUID, state: ForwardState, result: str | None, *, whole: bool = True
+    ) -> None:
+        """Report how a call ended. If the store is down, the next heartbeat reports it.
+
+        `whole` is false if the result had parts that are not in the text.
+        """
+        text = None if result is None else excerpt(result)
+        self._unreported[call_id] = (state, text, whole and (result is None or fits(result)))
 
         async def run(conn: Connection) -> None:
             await self._report(conn, call_id)
 
-        await self._writer.run(run)
+        try:
+            await self._writer.run(run)
+        except BaseException:
+            if call_id in self._unreported:
+                self._late.add(call_id)
+            raise
 
     async def _report(self, conn: Connection, call_id: UUID) -> None:
         if call_id not in self._unreported:
+            self._late.discard(call_id)
             return  # The heartbeat was quicker.
-        state, result = self._unreported[call_id]
+        state, result, whole = self._unreported[call_id]
         await conn.execute(
-            "UPDATE calls SET forward_state = %s, result_excerpt = %s WHERE id = %s"
-            " AND forward_state IN ('approved', 'forwarding', 'unknown')",
-            (state, result, call_id),
+            "UPDATE calls SET forward_state = %s, result_excerpt = %s, result_whole = %s"
+            " WHERE id = %s AND forward_state IN ('approved', 'forwarding', 'unknown')",
+            (state, result, whole, call_id),
         )
-        del self._unreported[call_id]
+        self._unreported.pop(call_id, None)
+        self._late.discard(call_id)
 
     # --- held calls ------------------------------------------------------------------------
 

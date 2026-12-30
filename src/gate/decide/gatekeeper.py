@@ -2,7 +2,7 @@
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Collection
+from collections.abc import Awaitable, Callable, Collection, Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime
@@ -10,11 +10,11 @@ from typing import Any
 from uuid import UUID, uuid4
 from weakref import WeakValueDictionary
 
-from gate.contracts import VERDICT_OF, ReasonCode, ToolMode, Verdict
-from gate.decide.judge import Judge, JudgeInput, Thresholds, takes_from_outputs
+from gate.contracts import VERDICT_OF, Origin, ReasonCode, ToolMode, Verdict
+from gate.decide.judge import Judge, JudgeInput, Thresholds
 from gate.decide.limits import summary_if_too_large
-from gate.origin import DEFAULT_MASKED_KEYS, find_origins, mask
-from gate.store.records import Decision, NewCall, Task
+from gate.origin import DEFAULT_MASKED_KEYS, find_origins, mask, may_come_from_outputs
+from gate.store.records import Decision, NewCall, PastCall, Task
 from gate.store.store import Store, StoreUnavailable, TaskClosed, TooManyCalls
 from gate.tracing import span
 
@@ -121,8 +121,8 @@ class Gatekeeper:
             with span("gate.origins"):
                 history = await self._store.history(task.id)
                 async with self._searching.setdefault(task.id, asyncio.Lock()):
-                    origins = await asyncio.get_running_loop().run_in_executor(
-                        self._searches, find_origins, arguments, task.request, history
+                    origins, from_output = await asyncio.get_running_loop().run_in_executor(
+                        self._searches, _search, arguments, task.request, history
                     )
             call = replace(call, origins=tuple(o.model_dump(mode="json") for o in origins))
         if reason is None:
@@ -132,6 +132,7 @@ class Gatekeeper:
                 lambda description: JudgeInput(
                     task.request, task.policy, tool, description, arguments, history, origins
                 ),
+                from_output,
             )
         else:
             decision = Decision(reason, shadow=self.shadow)
@@ -159,7 +160,11 @@ class Gatekeeper:
         return Outcome(call.id, call.task_id, decision, forward=False)
 
     async def _ask_judge(
-        self, task: UUID, describe: Callable[[], Awaitable[str]], call: Callable[[str], JudgeInput]
+        self,
+        task: UUID,
+        describe: Callable[[], Awaitable[str]],
+        call: Callable[[str], JudgeInput],
+        from_output: bool,
     ) -> Decision:
         if self._judge is None or self._thresholds is None:
             return Decision(ReasonCode.JUDGE_UNAVAILABLE, shadow=self.shadow)
@@ -177,12 +182,17 @@ class Gatekeeper:
             # because the message may quote the arguments.
             logger.warning("judge unavailable: %s", type(error).__name__)
             return Decision(ReasonCode.JUDGE_UNAVAILABLE, shadow=self.shadow)
-        reason = self._thresholds.reason(
-            score.value, score.whole, takes_from_outputs(asked.origins)
-        )
+        reason = self._thresholds.reason(score.value, score.whole, from_output)
         if reason is ReasonCode.JUDGE_UNAVAILABLE:
             return Decision(reason, model_version=score.model_version, shadow=self.shadow)
         return Decision(reason, score.value, score.model_version, self.shadow)
+
+
+def _search(
+    arguments: dict[str, Any], request: str, history: Sequence[PastCall]
+) -> tuple[tuple[Origin, ...], bool]:
+    origins = find_origins(arguments, request, history)
+    return origins, may_come_from_outputs(arguments, origins, history)
 
 
 def _by_rule(task: Task, tool: str, *, too_large: bool) -> ReasonCode | None:

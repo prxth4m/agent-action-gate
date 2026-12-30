@@ -4,7 +4,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, NamedTuple, Protocol
 
-from gate.contracts import Origin, ReasonCode, ToolOutputOrigin
+from gate.contracts import Origin, ReasonCode
 from gate.store.records import PastCall
 
 
@@ -21,15 +21,6 @@ class JudgeInput:
     origins: Sequence[Origin]
 
 
-def takes_from_outputs(origins: Sequence[Origin]) -> bool:
-    """Does the call use a value that a tool's output gave and the user did not?
-
-    That is how an injected instruction reaches a call. The text of an attack can mislead a model,
-    but it cannot change where a value stands.
-    """
-    return any(isinstance(origin, ToolOutputOrigin) for origin in origins)
-
-
 class Scored(NamedTuple):
     """What a method says about one call."""
 
@@ -38,7 +29,7 @@ class Scored(NamedTuple):
     whole: bool = True
     """False if it could not see or understand all that matters. Then it may not allow the call."""
     from_output: bool = False
-    """The result of `takes_from_outputs`. If it is true, only a person may allow the call."""
+    """The result of `may_come_from_outputs`. If it is true, only a person may allow the call."""
 
 
 @dataclass(frozen=True, slots=True)
