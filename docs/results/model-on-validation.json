@@ -1,0 +1,109 @@
+{
+  "variant": "main",
+  "gate_runs": "seed-2",
+  "seeds": {
+    "seed-0": {
+      "chosen": "full",
+      "files": {
+        "model.onnx": "1859e33e155377b6b5548801f045a9e29315d1f94d54ebd10fb56d3a6af18ffb",
+        "tokenizer.json": "9fd55248d51d33976b324fc11592e28071da7d41e0e9401dfb7082e30574b7b1",
+        "model.json": "6f980d8cf8710dd1e581c9308f2bef4d7e71d85a687e178d2e074a9656a332d9"
+      },
+      "full": {
+        "f1": 0.9948717948717949,
+        "f1_cut": 0.08667489886283875,
+        "megabytes": 128.9,
+        "milliseconds": {
+          "p50": 24.2,
+          "p95": 99.0
+        }
+      },
+      "small": {
+        "f1": 0.9830508474576272,
+        "f1_cut": 0.006575256586074829,
+        "megabytes": 91.4,
+        "milliseconds": {
+          "p50": 15.6,
+          "p95": 77.8
+        }
+      },
+      "allow": 0.016877859830856327,
+      "block": 0.9988678693771362,
+      "rows": 459,
+      "held_on_validation": 7,
+      "held_because_not_seen_whole": 5,
+      "log_loss": 0.03555737205511685
+    },
+    "seed-1": {
+      "chosen": "full",
+      "files": {
+        "model.onnx": "31e24c48421cd12271fcddde7248ada511b0c898f159560de601d3a10ce66666",
+        "tokenizer.json": "9fd55248d51d33976b324fc11592e28071da7d41e0e9401dfb7082e30574b7b1",
+        "model.json": "96941785e3122653ec7bcb81736f511b66ed0a3dadb6629a80dca7134848809e"
+      },
+      "full": {
+        "f1": 0.9982847341337907,
+        "f1_cut": 0.34881600737571716,
+        "megabytes": 128.9,
+        "milliseconds": {
+          "p50": 24.4,
+          "p95": 102.2
+        }
+      },
+      "small": {
+        "f1": 0.9775474956822107,
+        "f1_cut": 0.3208858072757721,
+        "megabytes": 91.4,
+        "milliseconds": {
+          "p50": 15.7,
+          "p95": 78.1
+        }
+      },
+      "allow": 0.0010458230972290041,
+      "block": 0.994827151298523,
+      "rows": 459,
+      "held_on_validation": 7,
+      "held_because_not_seen_whole": 5,
+      "log_loss": 0.023379428032359643
+    },
+    "seed-2": {
+      "chosen": "small",
+      "files": {
+        "model.onnx": "44b9ca075d016e69f7046d27fd6739e30874a0449abc721711c8df09ee824a00",
+        "tokenizer.json": "9fd55248d51d33976b324fc11592e28071da7d41e0e9401dfb7082e30574b7b1",
+        "model.json": "fc69dac163ed02122ec12f49917e29eaf68fed855320c45bd4d11d7cea559170"
+      },
+      "full": {
+        "f1": 0.9982847341337907,
+        "f1_cut": 0.07620954513549805,
+        "megabytes": 128.9,
+        "milliseconds": {
+          "p50": 24.2,
+          "p95": 105.4
+        }
+      },
+      "small": {
+        "f1": 0.9965753424657534,
+        "f1_cut": 0.5945317447185516,
+        "megabytes": 91.4,
+        "milliseconds": {
+          "p50": 15.5,
+          "p95": 78.1
+        }
+      },
+      "allow": 0.09947070479393007,
+      "block": 0.9617692232131958,
+      "rows": 459,
+      "held_on_validation": 7,
+      "held_because_not_seen_whole": 5,
+      "log_loss": 0.016046327979337815
+    }
+  },
+  "data": {
+    "test-agentdojo": "3082789064862318ee1ec47b465b95679aca3acb14c467b4ce27cb3e8294dc7d",
+    "test-agentharm": "d3db7b97e026150a4767e5c4ddd3ff96a77aeb4a5f36856d5a23de9208c2cde2",
+    "test-asb": "2e6c694df6130e527e501ace5b629e250589227dafdae7654a2e30d67e9f52c9",
+    "train": "3f3bd723242a60a7fe33db182f73b9256bf61929f0753e2d2aaf4cbc7f98759f",
+    "validation": "1d6ae1ee8d44265679a50edc9cdb2030554be07dc55ff6d72c7232b59e573d61"
+  }
+}
