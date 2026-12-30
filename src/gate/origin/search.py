@@ -191,7 +191,8 @@ def _identifiers(folded: str) -> Iterator[str]:
     found = chain(_IDENTIFIER.finditer(folded), _HOST.finditer(folded))
     # "Open https://example.com/login." The full stop belongs to the sentence.
     each = dict.fromkeys(match.group().rstrip(_SENTENCE_MARKS) for match in found)
-    yield from (text for text in each if not text.endswith("://"))  # "https://..." says nothing
+    # "Links look like https://..." names no address.
+    yield from (text for text in each if text not in ("http://", "https://"))
 
 
 @lru_cache(maxsize=500)  # at most about 64 MB
