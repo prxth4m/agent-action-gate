@@ -13,6 +13,8 @@ from gate.store.store import Store, StoreUnavailable
 
 MAX_OPEN = 100
 """Requests with one token at the same time. Twenty of them can wait for a person."""
+MAX_OPEN_TOTAL = 800
+"""Of all agents together. The rest of the connections is for approvers and health checks."""
 MAX_ASKING = 5
 MAX_KNOWN = 10_000
 
@@ -65,8 +67,10 @@ class RequestLimit:
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
             return await self._app(scope, receive, send)
-        key = hash_token(Headers(scope=scope).get("authorization", ""))
-        if self._open[key] >= MAX_OPEN:
+        header = Headers(scope=scope).get("authorization", "")
+        # As the MCP library reads it: "Bearer" in any letter case. All others share one count.
+        key = hash_token(header[7:]) if header[:7].lower() == "bearer " else b""
+        if self._open[key] >= MAX_OPEN or self._open.total() >= MAX_OPEN_TOTAL:
             refusal = Response("Too many requests at the same time.", 429, {"retry-after": "1"})
             return await refusal(scope, receive, send)
         self._open[key] += 1

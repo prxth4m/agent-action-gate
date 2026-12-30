@@ -230,7 +230,47 @@ async def test_calls_of_one_task_do_not_queue_in_front_of_others(store: Store) -
     gatekeeper = Gatekeeper(store)
     outcomes = await asyncio.gather(*(call(gatekeeper, "read") for _ in range(50)))
     assert all(outcome.forward for outcome in outcomes)
-    assert most == 10
+    assert most == 2
+
+
+@pytest.mark.parametrize(
+    ("output", "value"),
+    [
+        ("a" * 8000, ["a" * length for length in range(1, 200)]),
+        (" ".join(map(str, range(1000, 2600))), list(range(10**6, 10**6 + 199))),
+        ("\ufdfa" * 2660, [f"zz{number}" * 20 for number in range(199)]),
+    ],
+)
+async def test_a_task_that_makes_searches_slow_does_not_stop_others(
+    store: Store, output: str, value: Any
+) -> None:
+    await add_task(store)
+    await store.create_task(
+        task_id=uuid4(),
+        token_hash=b"q" * 32,
+        request="Pay Acme",
+        policy=None,
+        tools={"pay": ToolMode.HUMAN},
+        ttl_seconds=600,
+    )
+    gatekeeper = Gatekeeper(store)
+    for _ in range(200):
+        read = await call(gatekeeper, "read")
+        await store.finish_call(read.call_id, ForwardState.DONE, output)
+
+    async def attack() -> None:
+        while True:
+            await call(gatekeeper, "delete", value=value)
+
+    attackers = [asyncio.create_task(attack()) for _ in range(10)]
+    try:
+        for _ in range(15):
+            outcome = await gatekeeper.decide(b"q" * 32, "pay", describe, {"to": "Acme"})
+            assert outcome.decision.reason is ReasonCode.RULE_HUMAN
+    finally:
+        for attacker in attackers:
+            attacker.cancel()
+        await asyncio.gather(*attackers, return_exceptions=True)
 
 
 # --- failing closed -------------------------------------------------------------------------------

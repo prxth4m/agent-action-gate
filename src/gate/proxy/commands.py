@@ -36,6 +36,9 @@ def _serve(args: argparse.Namespace) -> int:
     if settings.upstream_key is None:
         logger.warning("no key for the tool server: whoever can reach it can go around the gate")
     configure()
+    # While one thread searches for origins, the database operations of other calls wait this long
+    # for the interpreter, many times each. The default is 5 ms.
+    sys.setswitchinterval(0.0005)
     uvicorn.run(
         app,
         log_config=None,

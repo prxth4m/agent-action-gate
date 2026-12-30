@@ -92,8 +92,10 @@ class GateMiddleware(Middleware):
     async def on_list_tools(
         self, context: MiddlewareContext[mt.ListToolsRequest], call_next: CallNext[Any, Any]
     ) -> Sequence[Tool]:
+        token_hash = _token_hash()
         try:
-            task = await self._store.task_by_token(_token_hash())
+            async with self._gatekeeper.turn(token_hash):
+                task = await self._store.task_by_token(token_hash)
         except StoreUnavailable:
             raise MCPError(mt.INTERNAL_ERROR, MESSAGES[ReasonCode.STORE_UNAVAILABLE]) from None
         if task is None or task.expired or task.revoked:

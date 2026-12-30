@@ -91,9 +91,9 @@ Reason codes: `rule_auto`, `rule_human`, `judge_allow`, `judge_hold`, `judge_blo
 | Arguments of one call | 64 KiB as JSON, 200 values, depth 32, 32 KiB for the paths of all values | `call_too_large`; only their size and SHA-256 are stored |
 | Held calls of one task | 20 open at the same time | `too_many_calls` |
 | Calls of one task | 2,000 | `too_many_calls`; stored without arguments |
-| Requests with one token | 100 open at the same time | HTTP 429 |
+| Requests with one token | 100 open at the same time, 800 of all tasks together | HTTP 429 |
 | Connections of one gate | 1,000 | HTTP 503 |
-| Calls of one task being decided | 10 at the same time | They wait, and calls of other tasks go first |
+| Calls of one task being decided | 2 at the same time, and one search for origins | They wait, and calls of other tasks go first |
 | History read for one decision | 200 calls, 256 KiB of arguments | Older arguments are left out, results are kept |
 
 In shadow mode such calls are forwarded and logged like all others.

@@ -20,8 +20,7 @@ from gate.tracing import span
 
 JUDGE_TIMEOUT_SECONDS = 1.0
 HOLD_SECONDS = 120.0
-MAX_AT_ONCE = 10
-MAX_SEARCHES = 4
+MAX_AT_ONCE = 2
 logger = logging.getLogger("gate.decide")
 
 
@@ -59,8 +58,10 @@ class Gatekeeper:
         self._thresholds = thresholds
         self._hold_seconds = hold_seconds
         self._masked_keys = masked_keys
-        # Not the shared threads: name lookups for the database use those as well.
-        self._searches = ThreadPoolExecutor(MAX_SEARCHES, "gate-search")
+        # Searches wait for each other, each task with one at a time. More threads would not be
+        # faster, but would keep the database operations of all tasks waiting for the interpreter.
+        self._searches = ThreadPoolExecutor(1, "gate-search")
+        self._searching: WeakValueDictionary[UUID, asyncio.Lock] = WeakValueDictionary()
         self._turns: WeakValueDictionary[bytes, asyncio.Semaphore] = WeakValueDictionary()
 
     async def decide(
@@ -73,9 +74,11 @@ class Gatekeeper:
         """Decide on one call and store the decision. `describe` is asked only for the judge."""
         # One task can use the database only so often at the same time. Its further calls wait here,
         # where they cost nothing, and not in front of the calls of other tasks.
-        turn = self._turns.setdefault(token_hash, asyncio.Semaphore(MAX_AT_ONCE))
-        async with turn:
+        async with self.turn(token_hash):
             return await self._decide_or_block(token_hash, tool, describe, arguments)
+
+    def turn(self, token_hash: bytes) -> asyncio.Semaphore:
+        return self._turns.setdefault(token_hash, asyncio.Semaphore(MAX_AT_ONCE))
 
     async def _decide_or_block(
         self,
@@ -115,10 +118,10 @@ class Gatekeeper:
         if reason is None or reason is ReasonCode.RULE_HUMAN:
             with span("gate.origins"):
                 history = await self._store.history(task.id)
-                # In a thread, so that a long text does not stop the calls of other tasks.
-                origins = await asyncio.get_running_loop().run_in_executor(
-                    self._searches, find_origins, arguments, task.request, history
-                )
+                async with self._searching.setdefault(task.id, asyncio.Lock()):
+                    origins = await asyncio.get_running_loop().run_in_executor(
+                        self._searches, find_origins, arguments, task.request, history
+                    )
             call = replace(call, origins=tuple(o.model_dump(mode="json") for o in origins))
         if reason is None:
             decision = await self._ask_judge(

@@ -395,13 +395,32 @@ async def test_one_token_cannot_have_many_requests_open(
             slow = [asyncio.create_task(client.call_tool("slow")) for _ in range(3)]
             await until(lambda: len(tools.calls) == 3)
             async with httpx2.AsyncClient() as http:
-                headers = {"Authorization": f"Bearer {busy}"}
-                assert (await http.post(f"{gate}/mcp", headers=headers)).status_code == 429
+                for scheme in ("Bearer", "bearer", "bEARER"):
+                    headers = {"Authorization": f"{scheme} {busy}"}
+                    assert (await http.post(f"{gate}/mcp", headers=headers)).status_code == 429
             await quiet.call_tool("read_inbox")
             tools.release.set()
             await asyncio.gather(*slow)
             await client.call_tool("read_inbox")
     assert len(tools.calls) == 5
+
+
+async def test_all_agents_together_leave_room_for_the_approver(
+    database: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("gate.proxy.auth.MAX_OPEN_TOTAL", 2)
+    tools = ToolServer()
+    async with gate_for(tools, database) as gate:
+        tokens = [(await new_task(gate, TOOLS))[1] for _ in range(3)]
+        async with agent(gate, tokens[0]) as one, agent(gate, tokens[1]) as two:
+            slow = [asyncio.create_task(client.call_tool("slow")) for client in (one, two)]
+            await until(lambda: len(tools.calls) == 2)
+            async with httpx2.AsyncClient() as http:
+                headers = {"Authorization": f"Bearer {tokens[2]}"}
+                assert (await http.post(f"{gate}/mcp", headers=headers)).status_code == 429
+            assert (await approvals(gate, "GET", "/v1/approvals")).status_code == 200
+            tools.release.set()
+            await asyncio.gather(*slow)
 
 
 async def test_ended_requests_leave_nothing_behind() -> None:

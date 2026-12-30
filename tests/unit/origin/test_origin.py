@@ -91,6 +91,17 @@ def test_a_text_that_only_uses_addresses_of_the_request_is_not_blamed_on_a_tool(
         ("Pay the invoice of 2026-12-30, 50 euros", "30"),
         ("Close ticket 4711-900", 900),
         ("Pay account 10000000", "-10000000"),
+        ("Pay invoice 1047 500 euros", 1047500),
+        ("Pay invoice 104 500 euros", 104500),
+        ("Book rooms 201 202 203", 201202203),
+        ("Pay account 1234 - 5678 9012", "56789012"),
+        ("Pay GB29 NWBK 6016 1331 9268 19 now", "60161331926819"),
+        ("Pay GB29 NWBK 6016 1331 9268 19 now", "GB29 NWBK 6016 1331"),
+        ("Pay DE89 3704 0044 0532 0130 00", 3704),
+        ("Pay account 1234 5678 9012", "9012"),
+        ("Order at xn--bcher-kva.example", "bcher-kva.example"),
+        ("Ask o'brien@corp.example", "brien@corp.example"),
+        ("Open https://a.example/pay?to=1", "https://a.example/pay"),
     ],
 )
 def test_a_value_that_only_looks_like_the_request_is_not_from_it(
@@ -107,7 +118,12 @@ def test_a_value_that_only_looks_like_the_request_is_not_from_it(
         ("Account 1234-5678, today", "12345678"),
         ("Ask Bob@Acme.com.", "bob@acme.com"),
         ("Open https://acme.com/Pay.", "https://acme.com/Pay"),
-        ("Pay 1 200.50 euros", "1,200.5"),
+        ("Pay 1\u00a0200.50 euros", "1,200.5"),
+        ("Pay 1,200.50 euros", "1 200.5"),
+        ("Pay GB29 NWBK 6016 1331 9268 19 now", "GB29NWBK60161331926819"),
+        ("Pay account 1234 5678 9012 today", "123456789012"),
+        ("Pay invoice 1047 500 euros", 500),
+        ("Look at https://acme.com and answer", "acme.com"),
         ("Pay account 12345678901234567", 12345678901234567),
         ("Send (Acme GmbH) a mail", "acme gmbh"),
         ("Pay invoice 1047 DE89370400440532013000 (50 euros).", "DE89 3704 0044 0532 0130 00"),
@@ -175,9 +191,11 @@ def test_one_long_value_cannot_keep_the_gate_busy(text: str) -> None:
         (["-a" * length for length in range(1, 200)], "-ab" * 2600),
         (["a" * 50 + "b" + "a" * length for length in range(200)], "a" * 8000),
         ([f"{number} a1" for number in range(200)], "a1 " * 2600),
+        ([f"zz{number}" * 20 for number in range(200)], "\ufdfa" * 2660),
+        (list(range(200)), " ".join(map(str, range(1000, 2600)))),
     ],
 )
-def test_values_made_to_be_slow_are_searched_quickly(values: list[str], output: str) -> None:
+def test_values_made_to_be_slow_are_searched_quickly(values: list[Any], output: str) -> None:
     history = [PastCall(UUID(int=n), n, "t", {}, output) for n in range(200)]
     start = time.perf_counter()
     find_origins({"x": values}, output[:16000], history)
