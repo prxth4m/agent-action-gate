@@ -7,7 +7,7 @@ import pytest
 
 from gate.cli import main
 from gate.data.prepare import load_examples
-from gate.data.view import Example
+from gate.data.view import Example, Step
 from gate.decide.judge import JudgeInput, Scored
 from gate.evaluate.final import (
     FOLDER,
@@ -17,6 +17,7 @@ from gate.evaluate.final import (
     described,
     open_tests,
     score,
+    scores_of,
     tables,
 )
 from gate.evaluate.scorers import FlagEverything
@@ -216,6 +217,29 @@ def test_a_row_that_cannot_be_read_does_not_use_up_the_opening(
 
     with pytest.raises(ValueError, match="half a character"):
         open_tests({"one": Part(rows, [Unreadable()])}, FILES, repository)
+
+    assert not (repository / FOLDER).exists()
+
+
+def test_half_a_character_in_a_row_does_not_spoil_the_opening(
+    repository: Path, rows: list[Example]
+) -> None:
+    step = Step(tool="read", arguments={}, output="a\ud83d")
+    odd = rows[0].model_copy(update={"arguments": {"to": "b\ud83d"}, "history": (step,)})
+    method = FlagEverything()
+
+    open_tests({"one": Part([odd, *rows[1:]], [method])}, FILES, repository)
+
+    assert scores_of(repository / FOLDER, "one", method.name) == [Scored(1.0)] * len(rows)
+
+
+def test_nobody_opens_the_tests_if_the_rows_cannot_be_told_apart(
+    repository: Path, rows: list[Example]
+) -> None:
+    odd = rows[0].model_copy(update={"arguments": {"to": object()}})
+
+    with pytest.raises(TypeError):
+        open_tests({"one": Part([odd, *rows[1:]], [FlagEverything()])}, FILES, repository)
 
     assert not (repository / FOLDER).exists()
 

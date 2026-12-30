@@ -52,13 +52,17 @@ def test_a_text_is_shown_only_if_all_of_it_is_there() -> None:
     assert not model.shows(call, "evil odd odd evil")
 
 
-async def test_a_worker_does_not_take_a_folder_that_was_replaced(tmp_path: Path) -> None:
+async def test_a_worker_does_not_take_a_folder_that_was_replaced(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
     folder = tmp_path / "judge"
     shutil.copytree(MODEL, folder)
     async with ModelJudge(folder) as judge:
         write_card(folder, read_card(folder).model_copy(update={"allow": 0.7}))
-        await asyncio.sleep(3)  # longer than a worker needs to start
-        assert not judge.ready
+        async with asyncio.timeout(60):
+            while "judge stopped" not in caplog.text:
+                assert not judge.ready
+                await asyncio.sleep(0.01)
 
 
 async def test_a_call_that_the_model_saw_only_in_part_waits_for_a_person(database: str) -> None:

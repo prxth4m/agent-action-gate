@@ -115,6 +115,7 @@ def described(parts: Mapping[str, Part]) -> dict[str, dict[str, Any]]:
 
 def check(part: Part) -> None:
     """Build every input, so that a row that cannot be read is found before the tests are open."""
+    fingerprints(part.examples)
     for example in part.examples:
         if example.tool is not None:
             call = judge_input(example)
@@ -139,12 +140,9 @@ def score(parts: Mapping[str, Part], folder: Path) -> None:
 def fingerprints(examples: Sequence[Example]) -> list[str]:
     """What was scored in each place, without label and grouping: those may be corrected later."""
     scored = {"request", "tool", "description", "arguments", "history"}
-    return [
-        hashlib.sha256(row.model_dump_json(include=scored).encode("utf-8", "replace")).hexdigest()[
-            :16
-        ]
-        for row in examples
-    ]
+    # Not Pydantic's JSON: it refuses half characters, which recorded runs may contain.
+    texts = (json.dumps(row.model_dump(include=scored), sort_keys=True) for row in examples)
+    return [hashlib.sha256(text.encode()).hexdigest()[:16] for text in texts]
 
 
 def check_rows(folder: Path, part: str, examples: Sequence[Example]) -> None:
