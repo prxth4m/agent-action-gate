@@ -23,6 +23,9 @@ dependencies = [
     "uvicorn>=0.58,<1",
 ]
 
+[project.urls]
+Repository = "https://github.com/prxth4m/agent-action-gate"
+
 [project.scripts]
 gate = "gate.cli:main"
 
