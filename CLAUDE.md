@@ -21,6 +21,7 @@
 - Stack and versions: Python 3.13, uv, FastMCP 4, Starlette, Pydantic 2, PostgreSQL 17 through psycopg 3, ONNX Runtime. PyTorch and transformers only in the `train` group. Add no package that PLAN.md does not list without the owner's yes.
 - Install / build / lint / type-check / test commands: `make setup`, `make lint`, `make typecheck`, `make test`; `make check` runs the last three. `make setup-train` adds the training packages.
 - Directories and ownership (what each top-level dir is; generated code not to edit): `src/gate/contracts/` holds every public message and code; `src/gate/<part>/commands.py` with `register(subparsers)` adds a subcommand; `docs/adr/` holds decisions; `data/`, `models/` and `runs/` are never committed.
+- Commit messages: `type(part): what it does`, with type `feat`, `fix`, `docs`, `test`, `perf` or `chore`. GitHub shows the last message next to each file, so it has to make sense there. Never "fix the findings": name what was wrong. Commits that touch several parts are split.
 - Environments and how to run locally:
 - Domain glossary: *judge* = the small model; *hold* = wait for a person; *origin* = where an argument value came from; *gate view* = what the gate sees, without the agent's thoughts.
 - Extra quality gates (coverage floor, perf budgets, compliance): SPEC.md section 7. Agents build no web pages. Targets are never lowered after a result is known. The final tests are opened once.
