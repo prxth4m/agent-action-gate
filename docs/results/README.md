@@ -67,3 +67,5 @@ The rule makes the gate safer and more annoying. The target for good runs would 
 | `final-scores/` | The score of every row, so that every table can be made again: `uv run gate eval report` |
 | `final.json`, `targets.json` | All tables with intervals, and the targets |
 | `model-on-validation.json`, `variants-on-validation.json` | The choice of the model, before the opening |
+
+The checksum of `model.onnx` in these files is the one of the model as it was tested. The released file has another one, because the exporter's notes were removed from it; weights, operations and scores are the same ([model card](../model-card.md)).
