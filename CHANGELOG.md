@@ -2,13 +2,13 @@
 
 ## 0.1.0, not released
 
-### Milestone 3: two gates and the load test (in progress)
+### Milestone 3: two gates and the load test
 
 - Two gates behind nginx share one database. A held call can be answered through either of them. If a gate dies, its calls are never repeated: they are marked `unknown`.
 - Writes to the log that wait at the same moment share one write to disk ([ADR-0006](docs/adr/0006-one-hash-chain.md)). No call leaves before its decision is stored, as before.
 - The health check of the containers no longer starts Python. It had delayed calls when a gate had one processor.
 - Prometheus and one Grafana dashboard, as Compose profile `monitoring`.
-- `make capacity`: the load test with one gate and with two. The measurement itself is still to come.
+- `make capacity`: the load test with one gate and with two. **The target of 100 calls per second with rules only was missed** (two of three runs), the one with the model was met. See [the capacity test](docs/capacity/README.md).
 - [A runbook](docs/runbook.md): start, check, back up, upgrade, go back, faults. `scripts/release/rehearse.py` runs its commands in a clean clone.
 
 ### Milestone 2: the model decides, with a measured result

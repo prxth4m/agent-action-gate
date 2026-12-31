@@ -189,7 +189,7 @@ OpenTelemetry records one trace per call, with spans for rules, judge, store and
 - **Comparison:** each gate container gets the same fixed CPU limit, so one against two gates is fair. Database and load generator run on other cores.
 - **Two profiles:** rules-only and judged. They are never merged into one number, because the judged one is about the CPU, not the design.
 - **What limits it:** at the highest step, record CPU per container and the wait for the advisory lock. The README names the first bottleneck and the next change that would move it.
-- **Three runs,** median and spread, saved in `docs/capacity/`.
+- **Three runs,** median and spread, saved in `docs/capacity/`. Result of 2026-12-31: with rules only, the drive of the laptop is the first limit; with the model, the model is.
 
 ## 12. Rollout and rollback
 Shadow mode first, then enforcing: whoever installs the gate switches shadow mode on, because it is off by default. It still blocks with `store_unavailable` when no decision can be stored. Turning shadow mode on again is the kill switch for wrong decisions, not for a broken database. The model file has a version that is stored with each decision, so going back is a setting.

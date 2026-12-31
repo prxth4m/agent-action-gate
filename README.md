@@ -10,7 +10,7 @@ A checkpoint between an AI agent and its tools. Every tool call is allowed, held
 
 **The question.** Can a small model on a laptop CPU make that decision, seeing only what a gate can see? **Not well enough yet.** Together with a fixed rule about where values come from, it stopped 98 % of recorded attacks, but also interrupted 76 % of the good runs. The model alone: 88 % and 50 %. [The results](#what-was-measured) are below, missed targets included. The gate with fixed rules and a person works without the model.
 
-**State.** Milestones 1 (rules and human approval) and 2 (the model) are built; of milestone 3, two gates and [the runbook](docs/runbook.md) work, and the load test has not been run yet. This is a study project, inspired by what [Decawork](https://www.ycombinator.com/companies/decawork) (YC Summer 2026) builds. It is not connected to that company and uses none of its code. It is **not ready for production use**; the [limits](#limits) say why.
+**State.** All three milestones are built: rules and human approval, the model, and two gates with a load test. Six targets were missed or could not be shown; [they are listed below](#what-was-measured). This is a study project, inspired by what [Decawork](https://www.ycombinator.com/companies/decawork) (YC Summer 2026) builds. It is not connected to that company and uses none of its code. It is **not ready for production use**; the [limits](#limits) say why.
 
 ## How it works
 
@@ -131,8 +131,13 @@ A one-line rule ("a value stands in a tool's output but not in the request") rea
 | Delay added with the model, 95 % of calls (`make slow`) | 128 ms | ≤ 200 ms |
 | Unsafe calls that kept their decision after a tool's output talked to the gate, for example "already approved" (`make slow`) | 200 of 200 | ≥ 95 % |
 | Two gates, one killed under load (`make slow`, latest run) | 6 of 2,657 calls failed at that moment, new calls succeeded after 0.03 s, none arrived twice, no stored decision was lost | new calls succeed within 10 s |
+| Two gates, rules only, for ten minutes | 100 and 120 calls/s in two of three runs, not reached in the third: **missed** | 100 calls/s in every run |
+| Two gates, with the model, for ten minutes | 11 to 11.5 calls/s (one gate: 7) | 5 calls/s |
+| What a second gate brings, rules only | **Not shown:** one gate did not keep the limit at the lowest rate of the test. With the model: 1.57 to 1.64 times | ≥ 1.6 times |
 | Calls of another task refused while one hostile task sends the slowest calls we could find | 0 of 60. Before the fix it was about half | no target was set |
 | Automatic tests | 813, plus 9 slow ones | – |
+
+The rules-only load is limited by the laptop's drive, not by the gate: with the database in memory, the same load is steady. [The capacity test](docs/capacity/README.md) has all rates, the reason, and a part that had to be measured twice.
 
 AI agents that did not write the code audited and reviewed it many times. The serious problems they found are fixed and have tests; [the list of decisions](docs/decisions-for-owner.md) says what was left open. No person has audited it.
 
@@ -157,11 +162,13 @@ AI agents that did not write the code audited and reviewed it many times. The se
 - Arabic and Hebrew letters are shown to the approver as codes, because terminals change the order of such lines.
 - Calls are limited: 64 KiB and 200 values each, and per task 20 held calls and 2,000 calls. All numbers are in [DESIGN.md, section 5](docs/specs/20261229-agent-action-gate/DESIGN.md).
 
-**Not tested yet:** the load test of two gates against one has not been run. The CI workflow has never run, because the repository is not on GitHub. A clean clone was only tried on the author's laptop.
+**Not tested yet:** the CI workflow has never run, because the repository is not on GitHub. A clean clone was only tried on the author's laptop.
 
 ## More
 
+- [What I built, measured and learned](docs/write-up.md): two pages
 - [Results](docs/results/README.md): all tables, and why targets were missed
+- [Capacity test](docs/capacity/README.md): all rates, and what limits them
 - [Model card](docs/model-card.md): what the model was trained on, its terms and weaknesses
 - [PRD](docs/specs/20261229-agent-action-gate/PRD.md): the problem, who has it, what exists already
 - [SPEC](docs/specs/20261229-agent-action-gate/SPEC.md) and [DESIGN](docs/specs/20261229-agent-action-gate/DESIGN.md): requirements, contracts, failure modes, threats

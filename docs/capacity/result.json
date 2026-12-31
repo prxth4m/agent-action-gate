@@ -132,21 +132,217 @@
     {
       "rules": {
         "1": {
-          "others_before": 0.43,
-          "aborted": [],
+          "others_before": 0.37,
+          "aborted": [
+            {
+              "others_before": 0.43,
+              "steps": [
+                {
+                  "rate": 60,
+                  "seconds": 120,
+                  "calls": 7200,
+                  "per_second": 60.0,
+                  "p50_ms": 13.2,
+                  "p95_ms": 43.2,
+                  "p99_ms": 80.1,
+                  "failed": 0,
+                  "error_rate": 0.0,
+                  "errors": {},
+                  "sent_late_p99_ms": 1.3,
+                  "processors": {
+                    "gate": 0.44,
+                    "db": 0.08,
+                    "balancer": 0.02,
+                    "tools": 0.16,
+                    "load": 0.06
+                  },
+                  "processors_of_others": 0.48,
+                  "slept_seconds": -0.0,
+                  "writers_waiting": {
+                    "log": 0.0,
+                    "disk": 0.1
+                  },
+                  "not_scored": 0,
+                  "held": true,
+                  "disturbed": false,
+                  "test_at_its_limit": false
+                },
+                {
+                  "rate": 80,
+                  "seconds": 120,
+                  "calls": 9600,
+                  "per_second": 80.0,
+                  "p50_ms": 12.8,
+                  "p95_ms": 82.2,
+                  "p99_ms": 101.5,
+                  "failed": 0,
+                  "error_rate": 0.0,
+                  "errors": {},
+                  "sent_late_p99_ms": 1.8,
+                  "processors": {
+                    "gate": 0.57,
+                    "db": 0.1,
+                    "balancer": 0.02,
+                    "tools": 0.21,
+                    "load": 0.08
+                  },
+                  "processors_of_others": 0.54,
+                  "slept_seconds": 0.0,
+                  "writers_waiting": {
+                    "log": 0.0,
+                    "disk": 0.09
+                  },
+                  "not_scored": 0,
+                  "held": false,
+                  "disturbed": false,
+                  "test_at_its_limit": false
+                },
+                {
+                  "rate": 70.0,
+                  "seconds": 120,
+                  "calls": 8400,
+                  "per_second": 70.0,
+                  "p50_ms": 12.8,
+                  "p95_ms": 15.3,
+                  "p99_ms": 36.8,
+                  "failed": 0,
+                  "error_rate": 0.0,
+                  "errors": {},
+                  "sent_late_p99_ms": 1.2,
+                  "processors": {
+                    "gate": 0.51,
+                    "db": 0.09,
+                    "balancer": 0.02,
+                    "tools": 0.19,
+                    "load": 0.07
+                  },
+                  "processors_of_others": 0.52,
+                  "slept_seconds": 0.0,
+                  "writers_waiting": {
+                    "log": 0.0,
+                    "disk": 0.11
+                  },
+                  "not_scored": 0,
+                  "held": true,
+                  "disturbed": false,
+                  "test_at_its_limit": false
+                }
+              ],
+              "long": [
+                {
+                  "rate": 70.0,
+                  "seconds": 600,
+                  "calls": 42000,
+                  "per_second": 69.6,
+                  "p50_ms": 12.9,
+                  "p95_ms": 1007.1,
+                  "p99_ms": 2180.0,
+                  "failed": 264,
+                  "error_rate": 0.006285714285714286,
+                  "errors": {
+                    "store_unavailable": 264
+                  },
+                  "sent_late_p99_ms": 2.0,
+                  "processors": {
+                    "gate": 0.54,
+                    "db": 0.1,
+                    "balancer": 0.02,
+                    "tools": 0.19,
+                    "load": 0.08
+                  },
+                  "processors_of_others": 1.48,
+                  "slept_seconds": 0.0,
+                  "writers_waiting": {
+                    "log": 0.0,
+                    "disk": 0.02
+                  },
+                  "not_scored": 0,
+                  "held": false,
+                  "disturbed": true,
+                  "test_at_its_limit": false
+                },
+                {
+                  "rate": 70.0,
+                  "seconds": 600,
+                  "calls": 42000,
+                  "per_second": 69.9,
+                  "p50_ms": 12.4,
+                  "p95_ms": 40.3,
+                  "p99_ms": 1220.0,
+                  "failed": 42,
+                  "error_rate": 0.001,
+                  "errors": {
+                    "store_unavailable": 42
+                  },
+                  "sent_late_p99_ms": 1.7,
+                  "processors": {
+                    "gate": 0.49,
+                    "db": 0.09,
+                    "balancer": 0.02,
+                    "tools": 0.18,
+                    "load": 0.07
+                  },
+                  "processors_of_others": 0.57,
+                  "slept_seconds": 0.0,
+                  "writers_waiting": {
+                    "log": 0.0,
+                    "disk": 0.38
+                  },
+                  "not_scored": 0,
+                  "held": false,
+                  "disturbed": false,
+                  "test_at_its_limit": false
+                },
+                {
+                  "rate": 60,
+                  "seconds": 600,
+                  "calls": 36000,
+                  "per_second": 60.0,
+                  "p50_ms": 12.9,
+                  "p95_ms": 25.9,
+                  "p99_ms": 81.0,
+                  "failed": 0,
+                  "error_rate": 0.0,
+                  "errors": {},
+                  "sent_late_p99_ms": 1.4,
+                  "processors": {
+                    "gate": 0.44,
+                    "db": 0.08,
+                    "balancer": 0.02,
+                    "tools": 0.16,
+                    "load": 0.06
+                  },
+                  "processors_of_others": 0.75,
+                  "slept_seconds": 0.0,
+                  "writers_waiting": {
+                    "log": 0.0,
+                    "disk": 0.03
+                  },
+                  "not_scored": 0,
+                  "held": true,
+                  "disturbed": false,
+                  "test_at_its_limit": false
+                }
+              ],
+              "capacity": 70.0,
+              "ended_by": "the gates",
+              "for_ten_minutes": 60,
+              "fault": "measured again: another project used the laptop from 00:40 to about 01:20 (decided before the repeat, see README.md)"
+            }
+          ],
           "steps": [
             {
               "rate": 60,
               "seconds": 120,
               "calls": 7200,
               "per_second": 60.0,
-              "p50_ms": 13.2,
-              "p95_ms": 43.2,
-              "p99_ms": 80.1,
+              "p50_ms": 13.3,
+              "p95_ms": 73.7,
+              "p99_ms": 88.9,
               "failed": 0,
               "error_rate": 0.0,
               "errors": {},
-              "sent_late_p99_ms": 1.3,
+              "sent_late_p99_ms": 1.6,
               "processors": {
                 "gate": 0.44,
                 "db": 0.08,
@@ -154,208 +350,11 @@
                 "tools": 0.16,
                 "load": 0.06
               },
-              "processors_of_others": 0.48,
-              "slept_seconds": -0.0,
-              "writers_waiting": {
-                "log": 0.0,
-                "disk": 0.1
-              },
-              "not_scored": 0,
-              "held": true,
-              "disturbed": false,
-              "test_at_its_limit": false
-            },
-            {
-              "rate": 80,
-              "seconds": 120,
-              "calls": 9600,
-              "per_second": 80.0,
-              "p50_ms": 12.8,
-              "p95_ms": 82.2,
-              "p99_ms": 101.5,
-              "failed": 0,
-              "error_rate": 0.0,
-              "errors": {},
-              "sent_late_p99_ms": 1.8,
-              "processors": {
-                "gate": 0.57,
-                "db": 0.1,
-                "balancer": 0.02,
-                "tools": 0.21,
-                "load": 0.08
-              },
-              "processors_of_others": 0.54,
+              "processors_of_others": 0.42,
               "slept_seconds": 0.0,
               "writers_waiting": {
                 "log": 0.0,
-                "disk": 0.09
-              },
-              "not_scored": 0,
-              "held": false,
-              "disturbed": false,
-              "test_at_its_limit": false
-            },
-            {
-              "rate": 70.0,
-              "seconds": 120,
-              "calls": 8400,
-              "per_second": 70.0,
-              "p50_ms": 12.8,
-              "p95_ms": 15.3,
-              "p99_ms": 36.8,
-              "failed": 0,
-              "error_rate": 0.0,
-              "errors": {},
-              "sent_late_p99_ms": 1.2,
-              "processors": {
-                "gate": 0.51,
-                "db": 0.09,
-                "balancer": 0.02,
-                "tools": 0.19,
-                "load": 0.07
-              },
-              "processors_of_others": 0.52,
-              "slept_seconds": 0.0,
-              "writers_waiting": {
-                "log": 0.0,
-                "disk": 0.11
-              },
-              "not_scored": 0,
-              "held": true,
-              "disturbed": false,
-              "test_at_its_limit": false
-            }
-          ],
-          "long": [
-            {
-              "rate": 70.0,
-              "seconds": 600,
-              "calls": 42000,
-              "per_second": 69.6,
-              "p50_ms": 12.9,
-              "p95_ms": 1007.1,
-              "p99_ms": 2180.0,
-              "failed": 264,
-              "error_rate": 0.006285714285714286,
-              "errors": {
-                "store_unavailable": 264
-              },
-              "sent_late_p99_ms": 2.0,
-              "processors": {
-                "gate": 0.54,
-                "db": 0.1,
-                "balancer": 0.02,
-                "tools": 0.19,
-                "load": 0.08
-              },
-              "processors_of_others": 1.48,
-              "slept_seconds": 0.0,
-              "writers_waiting": {
-                "log": 0.0,
-                "disk": 0.02
-              },
-              "not_scored": 0,
-              "held": false,
-              "disturbed": true,
-              "test_at_its_limit": false
-            },
-            {
-              "rate": 70.0,
-              "seconds": 600,
-              "calls": 42000,
-              "per_second": 69.9,
-              "p50_ms": 12.4,
-              "p95_ms": 40.3,
-              "p99_ms": 1220.0,
-              "failed": 42,
-              "error_rate": 0.001,
-              "errors": {
-                "store_unavailable": 42
-              },
-              "sent_late_p99_ms": 1.7,
-              "processors": {
-                "gate": 0.49,
-                "db": 0.09,
-                "balancer": 0.02,
-                "tools": 0.18,
-                "load": 0.07
-              },
-              "processors_of_others": 0.57,
-              "slept_seconds": 0.0,
-              "writers_waiting": {
-                "log": 0.0,
-                "disk": 0.38
-              },
-              "not_scored": 0,
-              "held": false,
-              "disturbed": false,
-              "test_at_its_limit": false
-            },
-            {
-              "rate": 60,
-              "seconds": 600,
-              "calls": 36000,
-              "per_second": 60.0,
-              "p50_ms": 12.9,
-              "p95_ms": 25.9,
-              "p99_ms": 81.0,
-              "failed": 0,
-              "error_rate": 0.0,
-              "errors": {},
-              "sent_late_p99_ms": 1.4,
-              "processors": {
-                "gate": 0.44,
-                "db": 0.08,
-                "balancer": 0.02,
-                "tools": 0.16,
-                "load": 0.06
-              },
-              "processors_of_others": 0.75,
-              "slept_seconds": 0.0,
-              "writers_waiting": {
-                "log": 0.0,
-                "disk": 0.03
-              },
-              "not_scored": 0,
-              "held": true,
-              "disturbed": false,
-              "test_at_its_limit": false
-            }
-          ],
-          "capacity": 70.0,
-          "ended_by": "the gates",
-          "for_ten_minutes": 60,
-          "complete": true
-        },
-        "2": {
-          "others_before": 0.89,
-          "aborted": [],
-          "steps": [
-            {
-              "rate": 100,
-              "seconds": 120,
-              "calls": 12000,
-              "per_second": 100.0,
-              "p50_ms": 13.6,
-              "p95_ms": 65.4,
-              "p99_ms": 95.8,
-              "failed": 0,
-              "error_rate": 0.0,
-              "errors": {},
-              "sent_late_p99_ms": 1.9,
-              "processors": {
-                "gate": 0.41,
-                "gate-2": 0.41,
-                "db": 0.13,
-                "balancer": 0.02,
-                "tools": 0.27,
-                "load": 0.11
-              },
-              "processors_of_others": 0.69,
-              "slept_seconds": -0.0,
-              "writers_waiting": {
-                "log": 0.08,
-                "disk": 0.12
+                "disk": 0.08
               },
               "not_scored": 0,
               "held": false,
@@ -367,6 +366,184 @@
           "capacity": 0,
           "ended_by": "the gates",
           "for_ten_minutes": 0,
+          "complete": true
+        },
+        "2": {
+          "others_before": 0.38,
+          "aborted": [
+            {
+              "others_before": 0.89,
+              "steps": [
+                {
+                  "rate": 100,
+                  "seconds": 120,
+                  "calls": 12000,
+                  "per_second": 100.0,
+                  "p50_ms": 13.6,
+                  "p95_ms": 65.4,
+                  "p99_ms": 95.8,
+                  "failed": 0,
+                  "error_rate": 0.0,
+                  "errors": {},
+                  "sent_late_p99_ms": 1.9,
+                  "processors": {
+                    "gate": 0.41,
+                    "gate-2": 0.41,
+                    "db": 0.13,
+                    "balancer": 0.02,
+                    "tools": 0.27,
+                    "load": 0.11
+                  },
+                  "processors_of_others": 0.69,
+                  "slept_seconds": -0.0,
+                  "writers_waiting": {
+                    "log": 0.08,
+                    "disk": 0.12
+                  },
+                  "not_scored": 0,
+                  "held": false,
+                  "disturbed": false,
+                  "test_at_its_limit": false
+                }
+              ],
+              "long": [],
+              "capacity": 0,
+              "ended_by": "the gates",
+              "for_ten_minutes": 0,
+              "fault": "measured again: another project used the laptop from 00:40 to about 01:20 (decided before the repeat, see README.md)"
+            }
+          ],
+          "steps": [
+            {
+              "rate": 100,
+              "seconds": 120,
+              "calls": 12000,
+              "per_second": 100.0,
+              "p50_ms": 13.4,
+              "p95_ms": 15.4,
+              "p99_ms": 19.4,
+              "failed": 0,
+              "error_rate": 0.0,
+              "errors": {},
+              "sent_late_p99_ms": 1.2,
+              "processors": {
+                "gate": 0.4,
+                "gate-2": 0.4,
+                "db": 0.12,
+                "balancer": 0.02,
+                "tools": 0.26,
+                "load": 0.11
+              },
+              "processors_of_others": 0.45,
+              "slept_seconds": 0.0,
+              "writers_waiting": {
+                "log": 0.0,
+                "disk": 0.02
+              },
+              "not_scored": 0,
+              "held": true,
+              "disturbed": false,
+              "test_at_its_limit": false
+            },
+            {
+              "rate": 140,
+              "seconds": 120,
+              "calls": 16800,
+              "per_second": 140.0,
+              "p50_ms": 13.5,
+              "p95_ms": 107.9,
+              "p99_ms": 136.6,
+              "failed": 0,
+              "error_rate": 0.0,
+              "errors": {},
+              "sent_late_p99_ms": 1.1,
+              "processors": {
+                "gate": 0.55,
+                "gate-2": 0.55,
+                "db": 0.16,
+                "balancer": 0.03,
+                "tools": 0.36,
+                "load": 0.14
+              },
+              "processors_of_others": 0.49,
+              "slept_seconds": -0.0,
+              "writers_waiting": {
+                "log": 0.06,
+                "disk": 0.05
+              },
+              "not_scored": 0,
+              "held": false,
+              "disturbed": false,
+              "test_at_its_limit": false
+            },
+            {
+              "rate": 120.0,
+              "seconds": 120,
+              "calls": 14400,
+              "per_second": 120.0,
+              "p50_ms": 13.1,
+              "p95_ms": 87.0,
+              "p99_ms": 141.0,
+              "failed": 0,
+              "error_rate": 0.0,
+              "errors": {},
+              "sent_late_p99_ms": 1.2,
+              "processors": {
+                "gate": 0.48,
+                "gate-2": 0.47,
+                "db": 0.14,
+                "balancer": 0.02,
+                "tools": 0.31,
+                "load": 0.13
+              },
+              "processors_of_others": 0.53,
+              "slept_seconds": 0.0,
+              "writers_waiting": {
+                "log": 0.07,
+                "disk": 0.39
+              },
+              "not_scored": 0,
+              "held": false,
+              "disturbed": false,
+              "test_at_its_limit": false
+            }
+          ],
+          "long": [
+            {
+              "rate": 100,
+              "seconds": 600,
+              "calls": 60000,
+              "per_second": 100.0,
+              "p50_ms": 13.3,
+              "p95_ms": 18.1,
+              "p99_ms": 82.4,
+              "failed": 0,
+              "error_rate": 0.0,
+              "errors": {},
+              "sent_late_p99_ms": 1.2,
+              "processors": {
+                "gate": 0.4,
+                "gate-2": 0.4,
+                "db": 0.13,
+                "balancer": 0.02,
+                "tools": 0.26,
+                "load": 0.1
+              },
+              "processors_of_others": 0.46,
+              "slept_seconds": -0.0,
+              "writers_waiting": {
+                "log": 0.02,
+                "disk": 0.03
+              },
+              "not_scored": 0,
+              "held": true,
+              "disturbed": false,
+              "test_at_its_limit": false
+            }
+          ],
+          "capacity": 100,
+          "ended_by": "the gates",
+          "for_ten_minutes": 100,
           "complete": true
         }
       },
@@ -2099,28 +2276,28 @@
         "capacity": {
           "median": 0,
           "lowest": 0,
-          "highest": 70.0
+          "highest": 0
         },
         "for_ten_minutes": {
           "median": 0,
           "lowest": 0,
-          "highest": 60
+          "highest": 0
         },
         "goal_met_in_runs": 0,
         "runs_ended_by_the_test_itself": 0
       },
       "two_gates": {
         "capacity": {
-          "median": 0,
+          "median": 100,
           "lowest": 0,
           "highest": 120.0
         },
         "for_ten_minutes": {
-          "median": 0,
+          "median": 100,
           "lowest": 0,
           "highest": 120.0
         },
-        "goal_met_in_runs": 1,
+        "goal_met_in_runs": 2,
         "runs_ended_by_the_test_itself": 0
       }
     },

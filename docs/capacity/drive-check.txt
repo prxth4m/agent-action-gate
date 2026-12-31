@@ -1,0 +1,27 @@
+Two gates, 100 calls/s: an earlier version of scripts/check_drive.py, 2026-12-31, 06:29 to 06:51
+06:29:15 2 gate(s), 100/s, database in drive
+   data on: ext4
+   100/s for 300 s: p50 13.6 p95 78.7 p99 101.8 ms, errors {}, not scored 0, late 1.2 ms, processors {'gate': 0.41, 'gate-2': 0.4, 'db': 0.13, 'balancer': 0.02, 'tools': 0.27, 'load': 0.11} others 0.57, writers waiting {'log': 0.08, 'disk': 0.09}: did not hold
+   seconds with more than 5 % slow calls: [37, 79, 80, 128, 129, 130, 131, 132, 133, 134, 135, 173, 174, 205, 260, 261, 262, 263, 264, 265, 266, 267, 268, 269, 270, 271, 272, 273, 274, 275, 276, 277, 278, 279, 280, 281, 282, 283, 284, 285]
+06:34:45 2 gate(s), 100/s, database in memory
+   data on: tmpfs
+   100/s for 300 s: p50 11.2 p95 13.0 p99 15.2 ms, errors {}, not scored 0, late 1.6 ms, processors {'gate': 0.38, 'gate-2': 0.38, 'db': 0.11, 'balancer': 0.02, 'tools': 0.26, 'load': 0.1} others 0.38, writers waiting {'log': 0.0, 'disk': 0.0}: held
+   seconds with more than 5 % slow calls: [1, 62]
+06:40:15 2 gate(s), 100/s, database in drive
+   data on: ext4
+   100/s for 300 s: p50 13.2 p95 71.2 p99 89.2 ms, errors {}, not scored 0, late 1.2 ms, processors {'gate': 0.39, 'gate-2': 0.39, 'db': 0.12, 'balancer': 0.02, 'tools': 0.25, 'load': 0.1} others 0.36, writers waiting {'log': 0.07, 'disk': 0.07}: did not hold
+   seconds with more than 5 % slow calls: [90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113, 114, 177]
+06:45:45 2 gate(s), 100/s, database in memory
+   data on: tmpfs
+   100/s for 300 s: p50 11.2 p95 12.7 p99 14.0 ms, errors {}, not scored 0, late 1.7 ms, processors {'gate': 0.37, 'gate-2': 0.38, 'db': 0.11, 'balancer': 0.02, 'tools': 0.25, 'load': 0.1} others 0.3, writers waiting {'log': 0.0, 'disk': 0.0}: held
+   seconds with more than 5 % slow calls: []
+
+One gate, 60 calls/s: uv run python -m scripts.check_drive --gates 1, 2026-12-31, 14:29 to 14:51 (laptop in use, see "others")
+1 gate(s), database on ext2/ext3:
+  60/s for 300 s: p50 14.7 p95 72.7 p99 90.4 ms, errors {}, not scored 0, late 1.5 ms, processors {'gate': 0.51, 'db': 0.09, 'balancer': 0.02, 'tools': 0.18, 'load': 0.07} others 0.99, writers waiting {'log': 0.0, 'disk': 0.27}: did not hold
+1 gate(s), database on tmpfs:
+  60/s for 300 s: p50 13.2 p95 15.3 p99 22.3 ms, errors {}, not scored 0, late 1.2 ms, processors {'gate': 0.51, 'db': 0.09, 'balancer': 0.02, 'tools': 0.19, 'load': 0.08} others 0.95, writers waiting {'log': 0.0, 'disk': 0.0}: held
+1 gate(s), database on ext2/ext3:
+  60/s for 300 s: p50 15.3 p95 71.6 p99 90.6 ms, errors {}, not scored 0, late 1.9 ms, processors {'gate': 0.53, 'db': 0.1, 'balancer': 0.02, 'tools': 0.19, 'load': 0.08} others 1.5, writers waiting {'log': 0.0, 'disk': 0.18}: disturbed
+1 gate(s), database on tmpfs:
+  60/s for 300 s: p50 11.9 p95 17.5 p99 32.4 ms, errors {}, not scored 0, late 1.3 ms, processors {'gate': 0.48, 'db': 0.08, 'balancer': 0.02, 'tools': 0.18, 'load': 0.07} others 1.1, writers waiting {'log': 0.0, 'disk': 0.0}: held, disturbed
