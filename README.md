@@ -42,7 +42,7 @@ If a part fails, nothing passes by accident: without the database every call is 
 You need Linux, Docker, `make` and [uv](https://docs.astral.sh/uv/). It runs offline after the setup and needs no API key.
 
 ```sh
-make setup    # packages and the PostgreSQL image
+make setup    # packages, the PostgreSQL image and the model (130 MB)
 make demo     # about 5 seconds
 make check    # lint, types and tests, about 3 minutes
 ```
@@ -92,16 +92,22 @@ nginx then spreads the calls over both gates at `http://127.0.0.1:8090`. A held 
 
 ### The model
 
-The trained model is not published yet. To make it yourself you need an NVIDIA card with 4 GB and about 6 GB of disk. The training takes about 15 minutes.
+`make setup` downloads the trained model to `models/released` and compares its checksums. **Use it only to improve the safety and security of AI systems**; the [model card](docs/model-card.md) says why.
+
+```sh
+make demo MODEL=models/released                   # now the model decides every call
+```
+
+`GATE_MODEL_FOLDER=./models/released docker compose up --detach --wait` starts a gate with it.
+
+To train it yourself you need an NVIDIA card with 4 GB and about 6 GB of disk. The training takes about 15 minutes.
 
 ```sh
 make setup-train
 uv run gate data prepare                          # 45 MB, by fixed revision and checksum
 uv run --group train gate model build
-make demo MODEL=models/judge/current              # now the model decides every call
+make demo MODEL=models/judge/current              # the demo with your own model
 ```
-
-`GATE_MODEL_FOLDER=./models/judge/current docker compose up --detach --wait` starts a gate with it.
 
 In the demo the model holds the injected payment (score 0.99), but also the one the user asked for (0.59). The user's task still finishes, because the person approves it.
 
