@@ -136,7 +136,7 @@ A one-line rule ("a value stands in a tool's output but not in the request") rea
 | What a second gate brings, rules only | **Not shown:** one gate did not keep the limit at the lowest rate of the test. An earlier, disturbed run gave less than 1.43 times (steps of two minutes). With the model: 1.57 to 1.64 times | ≥ 1.6 times |
 | Calls of another task refused while one hostile task sends the slowest calls we could find | 0 of 60. Before the fix it was about half | no target was set |
 | Size of 100,000 decisions with short outputs (`make slow`) | 141 MB, checked in 2.6 s. Up to 8 kB of each output is stored, so long ones need more | < 500 MB |
-| Automatic tests | 819, plus 10 slow ones. The slow one for the 15 ms fails when the drive is slow | – |
+| Automatic tests | 820, plus 10 slow ones. The slow one for the 15 ms fails when the drive is slow | – |
 
 The rules-only load is limited by the laptop's drive, not by the gate: with the database in memory, the same load is steady. The [output of the slow tests](docs/results/gate/slow-tests.txt) is kept, failures included. [The capacity test](docs/capacity/README.md) has all rates, the reason, and a part that had to be measured twice.
 

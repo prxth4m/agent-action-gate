@@ -10,7 +10,7 @@ from pydantic import ValidationError
 
 from gate.data.fetch import ChecksumError
 from gate.model.package import CARD, MODEL, TOKENIZER, read_card
-from scripts.model.release import CONFIG, Release, fetch, prepare, read_release
+from scripts.model.release import CONFIG, TERMS, Release, fetch, prepare, read_release
 
 TINY = Path("tests/fixtures/tiny-judge")
 
@@ -41,6 +41,16 @@ def test_a_release_holds_the_model_and_its_terms(
     assert {file.name for file in folder.iterdir()} == {MODEL, TOKENIZER, CARD, "terms.md"}
     written = read_release(tmp_path / "release.toml")
     assert written == release.model_copy(update={"address": ""})
+
+
+def test_the_terms_hold_the_notice_that_the_base_model_asks_for(tmp_path: Path) -> None:
+    prepare(TINY, tmp_path / "release", tmp_path / "release.toml", TERMS)
+    texts = [file.read_text() for file in (tmp_path / "release").iterdir() if file.suffix == ".txt"]
+    assert any(
+        "Copyright (c) 2025 Johns Hopkins University" in text
+        and "Permission is hereby granted, free of charge" in text
+        for text in texts
+    )
 
 
 def test_preparing_again_keeps_the_address_and_overwrites_no_folder(tmp_path: Path) -> None:

@@ -18,7 +18,7 @@ from gate.data.fetch import ChecksumError, download, sha256
 from gate.model.package import CARD, MODEL, TOKENIZER, PackageError, read_card
 
 CONFIG = Path("configs/model-release.toml")
-TERMS = (Path("docs/model-card.md"), Path("LICENSE"))
+TERMS = (Path("docs/model-card.md"), Path("LICENSE"), Path("docs/licence-of-the-base-model.txt"))
 RELEASED = Path("models/released")
 CURRENT = Path("models/judge/current")
 
