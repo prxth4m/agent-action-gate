@@ -1,0 +1,5 @@
+uv run python -m scripts.probe_drive --seconds 900, 2026-12-31, 15:04 to 15:19 (laptop in light use, no gate and no database)
+18000 writes: p50 1.0, p95 1.3, p99 11.4 ms
+slow from second 10 for 1 s: 15.7 ms per write
+slow from second 444 for 2 s: 8.0 ms per write
+slow from second 608 for 23 s: 10.6 ms per write

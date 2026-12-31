@@ -39,7 +39,7 @@ A rate has to hold for two minutes; the highest one that did then runs for ten. 
 
 ## What limits it
 
-**With rules only: the laptop's drive.** The middle call takes 13 ms in every step, also in those that failed, and a gate uses 39 to 55 % of its one processor. But the SSD has phases of 9 to 26 seconds in which it confirms a write in about 8 ms instead of 1. Each call waits for two writes, the decision before it leaves and the result after it. If such a phase falls into a two-minute step, more than 5 % of the calls are slow. So whether a run reached the target was partly luck.
+**With rules only: the laptop's drive.** The middle call takes 13 ms in every step, also in those that failed, and a gate uses 39 to 55 % of its one processor. But the SSD has phases, often 10 to 25 seconds long, in which it confirms a write much more slowly. It has them without a gate, too: in [15 minutes with nothing but a small script](drive-alone.txt) there was one of 23 seconds with 10.6 ms per write instead of 1. Each call waits for two writes, the decision before it leaves and the result after it. If such a phase falls into a two-minute step, more than 5 % of the calls are slow. So whether a run reached the target was partly luck.
 
 The check: the same load for five minutes, with the database on the drive and in memory, in turns (`scripts/check_drive.py`, [output](drive-check.txt)). The rounds with one gate ran while the laptop was in use, and the test marked two of them as disturbed. It explains the result and does not replace it, because a log in memory is lost at a power cut.
 
