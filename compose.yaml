@@ -2,6 +2,8 @@
 # address of your tool server. The gate runs as you, because only you can
 # read the key files: if `id -u` is not 1000, set GATE_USER to the output of `id -u`:`id -g`.
 #
+# Backup, upgrade, going back and typical faults: docs/runbook.md
+#
 # --profile two-gates    a second gate, and nginx in front of both
 # --profile monitoring   Prometheus and one Grafana dashboard, at http://127.0.0.1:3000
 name: agent-action-gate
