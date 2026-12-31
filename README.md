@@ -165,6 +165,19 @@ AI agents that did not write the code audited and reviewed it many times. The se
 
 **Not tested yet:** the CI workflow has never run, because the repository is not on GitHub. A clean clone was only tried on the author's laptop.
 
+## What is where
+
+| Folder | Content |
+|---|---|
+| [`src/`](src) | The gate |
+| [`demo/`](demo) | The poisoned invoice, without the gate and with it |
+| [`tests/`](tests) | Unit and acceptance tests |
+| [`loadtest/`](loadtest) | The load test with one gate and with two |
+| [`ops/`](ops) | Settings of nginx, Prometheus and Grafana |
+| [`configs/`](configs) | Fixed settings of data, model and tests |
+| [`scripts/`](scripts) | Keys, model release, rehearsal of an upgrade, checks |
+| [`docs/`](docs) | Results, runbook, decisions and specification |
+
 ## More
 
 - [What I built, measured and learned](docs/write-up.md): two pages
