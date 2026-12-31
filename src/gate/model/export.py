@@ -172,6 +172,26 @@ def _to_onnx(network: Network, path: Path) -> None:
         external_data=False,
         verbose=False,
     )
+    remove_build_notes(path)
+
+
+def remove_build_notes(model: Path) -> None:
+    """The exporter notes for every node which source line made it, with full paths: they name the
+    builder's home folder. Nothing that runs the model reads them."""
+    import onnx
+
+    proto = onnx.load(model)
+    _clear_notes(proto)
+    onnx.save(proto, model)
+
+
+def _clear_notes(message: Any) -> None:
+    for field, value in message.ListFields():
+        if field.name in ("doc_string", "metadata_props"):
+            message.ClearField(field.name)
+        elif field.message_type:
+            for part in value if field.is_repeated else (value,):
+                _clear_notes(part)
 
 
 def _to_8_bit(full: Path, small: Path) -> None:

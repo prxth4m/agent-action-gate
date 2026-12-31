@@ -141,6 +141,8 @@ def test_the_package_scores_like_the_trained_network(
         "model.onnx",
         "tokenizer.json",
     ]
+    # The exporter's notes with the paths of the source files are gone.
+    assert str(Path.cwd()).encode() not in (tmp_path / "package" / "model.onnx").read_bytes()
     json.dumps(found)
 
 
