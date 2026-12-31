@@ -50,6 +50,10 @@ def prepare(model: Path, target: Path, config: Path, terms: tuple[Path, ...] = T
     card = read_card(model)
     if target.exists():
         raise FileExistsError(f"{target} exists already")
+    home = str(Path.home()).encode()
+    for file in (model / MODEL, model / TOKENIZER, model / CARD, *terms):
+        if home in file.read_bytes():
+            raise PackageError(f"{file} names a folder of this machine: {home.decode()}")
     address = read_release(config).address if config.exists() else ""
     target.mkdir(parents=True)
     for file in (*(model / name for name in (MODEL, TOKENIZER, CARD)), *terms):

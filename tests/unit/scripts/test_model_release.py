@@ -9,7 +9,7 @@ import pytest
 from pydantic import ValidationError
 
 from gate.data.fetch import ChecksumError
-from gate.model.package import CARD, MODEL, TOKENIZER, read_card
+from gate.model.package import CARD, MODEL, TOKENIZER, PackageError, read_card
 from scripts.model.release import CONFIG, TERMS, Release, fetch, prepare, read_release
 
 TINY = Path("tests/fixtures/tiny-judge")
@@ -51,6 +51,17 @@ def test_the_terms_hold_the_notice_that_the_base_model_asks_for(tmp_path: Path) 
         and "Permission is hereby granted, free of charge" in text
         for text in texts
     )
+
+
+def test_a_model_that_names_the_builders_home_folder_is_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    terms = tmp_path / "terms.md"
+    terms.write_text("made in /home/someone/project/export.py")
+    monkeypatch.setenv("HOME", "/home/someone")
+    with pytest.raises(PackageError, match="names a folder of this machine"):
+        prepare(TINY, tmp_path / "release", tmp_path / "release.toml", (terms,))
+    assert not (tmp_path / "release").exists()
 
 
 def test_preparing_again_keeps_the_address_and_overwrites_no_folder(tmp_path: Path) -> None:
