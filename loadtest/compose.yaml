@@ -1,0 +1,12 @@
+# Added to compose.yaml for the capacity test: every part gets processors of its own.
+services:
+  gate:
+    cpuset: ${GATE_CPUSET:?}
+    cpus: ${GATE_CPUS:?}
+  gate-2:
+    cpuset: ${GATE_2_CPUSET:?}
+    cpus: ${GATE_CPUS:?}
+  balancer:
+    cpuset: ${BALANCER_CPUSET:?}
+  db:
+    cpuset: ${DB_CPUSET:?}

@@ -66,7 +66,7 @@ The user's request must come from the host app. An agent that could register its
 | FR-8 | Data preparation and training repeat from one command, with splits grouped by request | must |
 | FR-9 | The model is scored on the three TS-Bench tests and on recorded AgentDojo runs, next to the baselines | must |
 | FR-10 | A demo shows the same injected task with and without the gate, offline and without an API key | must |
-| FR-11 | Shadow mode decides and logs but always forwards | should |
+| FR-11 | Shadow mode decides and logs, and forwards every call whose decision was stored. It is off by default | should |
 | FR-12 | Two or more gates can share one database. Any gate can serve any request, and all other requirements still hold | must |
 | FR-13 | One command measures the highest load the gate carries, for one and for two gates, and writes the result with the hardware and settings | must |
 | FR-14 | Each call has one trace from the request to the decision and the tool's answer, without argument values | should |
@@ -135,9 +135,9 @@ The latency target rests on a measurement: an untrained encoder of the planned s
 |---|---|---|
 | A-1 | A 32M encoder learns enough from about 2,200 labelled calls | T-9, on validation |
 | A-2 | The facts that matter fit in 512 tokens if the input is chosen well | T-9, ablation against 1,024 tokens |
-| A-3 | The injected call can be found in recorded AgentDojo runs from the official task definitions | Looked at on 2026-12-29: the run files store user task, attack, success and every call, and the definitions name the attacker's call. Not every attack is a single payment-like call, so T-10 checks each task group first; if one cannot be matched, AC-13 is redefined with the owner **before** any result is seen |
-| A-4 | The hash chain, which lets one decision be written at a time, still allows 100 calls/s | T-2, a small benchmark before anything is built on it |
-| A-6 | FastMCP tells the gate when an agent has disconnected during a held call | T-8, first step; if not, the gate checks the connection before it forwards an approved call |
+| A-3 | The injected call can be found in recorded AgentDojo runs from the official task definitions | Looked at on 2026-12-29: the run files store user task, attack, success and every call, and the definitions name the attacker's call. Not every attack is a single payment-like call, so T-10 checks each task group first; if one cannot be matched, AC-13 is redefined with the owner **before** any result is seen  Checked on 2026-12-30: the call is found in 4,853 of 4,860 attacks that had worked, in every task group |
+| A-4 | The hash chain, which lets one decision be written at a time, still allows 100 calls/s | T-2: yes, at least 246 decisions/s on this laptop ([ADR-0006](../../adr/0006-one-hash-chain.md)) |
+| A-6 | FastMCP tells the gate when an agent has disconnected during a held call | Checked on 2026-12-30 with FastMCP 4.2.12: yes, if answers are streamed (the default); the handler is then cancelled at once. With plain JSON answers it is not told. So the gate streams, and also checks the connection before it forwards an approved call |
 | A-5 | On this laptop judged calls are limited by the CPU, at roughly 10 per second (100 ms each on 6 threads). A second gate does not raise this, because both share the same cores | T-19 |
 
 ## 10. Risks
@@ -155,6 +155,7 @@ The latency target rests on a measurement: an untrained encoder of the planned s
 |---|---|---|---|
 | Are the targets in AC-11 to AC-13 and AC-20 accepted? | Repository owner | Before T-1 | Yes, all of them (2026-12-30) |
 | Three checks need a web page and cannot run without one: WCAG 2.2 AA (axe, keyboard), script text in a tool's output, and the content policy. Proposal: keep them unchanged as conditions for the owner's page, and let them not hold up milestone 1. Accepted? | Repository owner | Before T-8 | Yes (2026-12-30) |
+| Shadow mode (FR-11): is it off by default, and does it still block when the store is down (AC-7), when no log entry can be written? | Repository owner | Before T-5 | Off by default. It blocks when the store is down (2026-12-30) |
 | Will the repository be public in the end? Recruiters can only read it then | Repository owner | Before T-17 | |
 
 ## Gate S checklist

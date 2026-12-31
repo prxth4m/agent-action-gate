@@ -1,0 +1,10 @@
+# The released model. `make setup` fetches it once `address` is set.
+# Made by scripts/model/release.py; only `address` is written by hand: the folder, over https, that
+# holds the files below, such as https://github.com/OWNER/REPOSITORY/releases/download/TAG
+address = "https://github.com/prxth4m/agent-action-gate/releases/download/v0.1.0"
+version = "main-seed-0"
+
+[files]
+"model.onnx" = "a413594fb74c0da242c8a89f6ea7c29f763b18cd96d754a4ac97c2b42925d2ae"
+"tokenizer.json" = "9fd55248d51d33976b324fc11592e28071da7d41e0e9401dfb7082e30574b7b1"
+"model.json" = "f2237ef603e614eda0cf572ffcbe0808da75981f57371059e7d46995c65a10f3"
