@@ -63,6 +63,7 @@ The rule makes the gate safer and more annoying. The target for good runs would 
 | File | Content |
 |---|---|
 | `test-opened.json` | When, at which commit, with which models, limits and data |
+| `gate/slow-tests.txt` | The gate itself: delay, two gates, size of the log. Raw output, failed runs included |
 | `final-scores/` | The score of every row, so that every table can be made again: `uv run gate eval report` |
 | `final.json`, `targets.json` | All tables with intervals, and the targets |
 | `model-on-validation.json`, `variants-on-validation.json` | The choice of the model, before the opening |

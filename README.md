@@ -127,17 +127,18 @@ A one-line rule ("a value stands in a tool's output but not in the request") rea
 | | Result | Target |
 |---|---|---|
 | Calls that reached the tool server without a stored decision, of 1,000 mixed calls (`make test`) | 0 | 0 |
-| Delay added by the rules, 95 % of calls (`make slow`) | 12 ms in five of seven runs, 38 and 41 ms in the others, when the laptop's drive had a slow phase: **missed** | ≤ 15 ms |
-| Delay added with the model, 95 % of calls (`make slow`) | 128 ms | ≤ 200 ms |
+| Delay added by the rules, 95 % of calls (`make slow`) | 12 ms in seven of eleven runs, 27 to 41 ms in the others: **missed**. Two of those four fell into a recorded slow phase of the laptop's drive; in the other two the drive was not recorded | ≤ 15 ms |
+| Delay added with the model, 95 % of calls (`make slow`) | 128 to 182 ms in four runs on a quiet laptop. 355 ms while another project ran its tests | ≤ 200 ms |
 | Unsafe calls that kept their decision after a tool's output talked to the gate, for example "already approved" (`make slow`) | 200 of 200 | ≥ 95 % |
-| Two gates, one killed under load (`make slow`, latest run) | 6 of 2,657 calls failed at that moment, new calls succeeded after 0.03 s, none arrived twice, no stored decision was lost | new calls succeed within 10 s |
+| Two gates, one killed under load (`make slow`, the last two runs) | 6 of 2,657 and 3 of 1,642 calls failed at that moment, new calls succeeded after 0.05 s at most, none arrived twice, no stored decision was lost | new calls succeed within 10 s |
 | Two gates, rules only, for ten minutes | 100 and 120 calls/s in two of three runs, not reached in the third: **missed** | 100 calls/s in every run |
 | Two gates, with the model, for ten minutes | 11 to 11.5 calls/s (one gate: 7) | 5 calls/s |
 | What a second gate brings, rules only | **Not shown:** one gate did not keep the limit at the lowest rate of the test. An earlier, disturbed run gave less than 1.43 times (steps of two minutes). With the model: 1.57 to 1.64 times | ≥ 1.6 times |
 | Calls of another task refused while one hostile task sends the slowest calls we could find | 0 of 60. Before the fix it was about half | no target was set |
-| Automatic tests | 813, plus 9 slow ones | – |
+| Size of 100,000 decisions with short outputs (`make slow`) | 141 MB, checked in 2.6 s. Up to 8 kB of each output is stored, so long ones need more | < 500 MB |
+| Automatic tests | 819, plus 10 slow ones. The slow one for the 15 ms fails when the drive is slow | – |
 
-The rules-only load is limited by the laptop's drive, not by the gate: with the database in memory, the same load is steady. [The capacity test](docs/capacity/README.md) has all rates, the reason, and a part that had to be measured twice.
+The rules-only load is limited by the laptop's drive, not by the gate: with the database in memory, the same load is steady. The [output of the slow tests](docs/results/gate/slow-tests.txt) is kept, failures included. [The capacity test](docs/capacity/README.md) has all rates, the reason, and a part that had to be measured twice.
 
 AI agents that did not write the code audited and reviewed it many times. The serious problems they found are fixed and have tests; [the list of decisions](docs/decisions-for-owner.md) says what was left open. No person has audited it.
 

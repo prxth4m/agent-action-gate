@@ -27,8 +27,9 @@ Validation gave 0.998. It came from the same sources as the training data, so it
 ## Does the service work?
 
 - 1,000 mixed calls: none reached the tools without a stored decision.
-- Two gates share one database. When one was killed under load, 6 of 2,657 calls failed at that moment. None arrived twice, and no stored decision was lost.
-- The rules add 12 ms to a call, the model 128 ms (95 % of calls). When the laptop's drive has a slow phase, the rules add about 40 ms. The target was 15, so that is a miss.
+- Two gates share one database. When one was killed under load, 3 of 1,642 calls failed at that moment (6 of 2,657 the time before). None arrived twice, and no stored decision was lost.
+- The rules add 12 ms to a call (95 % of calls), but 27 to 41 ms in four of eleven runs. The two of them in which the drive was recorded fell into a slow phase. The target was 15, so that is a miss.
+- The model adds 128 to 182 ms on a quiet laptop. The target was 200. While another project ran its tests, it was 355.
 - With the model, two gates carry 11 to 11.5 calls per second for ten minutes in every run. The target was 5.
 - With rules only, the target of 100 calls per second for ten minutes was reached in two of three runs. That is **a miss**, because the third run counts as well. [The capacity test](capacity/README.md) has the reason.
 
