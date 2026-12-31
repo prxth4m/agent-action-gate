@@ -7,10 +7,12 @@ held for two minutes; it then runs for ten. Everything is saved after each step.
 
 import argparse
 import asyncio
+import hashlib
 import json
 import logging
 import os
 import platform
+import re
 import subprocess
 import tempfile
 import time
@@ -33,8 +35,8 @@ FILES = ("compose.yaml", "loadtest/compose.yaml")
 MEASURED = ("src", "ops", "loadtest", "compose.yaml", "Dockerfile", "pyproject.toml", "uv.lock")
 MODEL = ROOT / "models/judge/current"
 KEY = "key-of-the-tool-server"
-PROJECT = "^gate-[0-9a-f]{8}-"
-"""How the containers of loadtest/stack.py are called."""
+PROJECT = "^gate-(release-)?[0-9a-f]{8}-"
+"""How the containers of loadtest/stack.py and of the release rehearsal are called."""
 ATTEMPTS = 60
 """How often to look whether the machine is quiet, for 10 seconds each time."""
 logger = logging.getLogger("loadtest")
@@ -101,6 +103,12 @@ def hardware() -> dict[str, Any]:
     }
 
 
+def model() -> str | None:
+    """Which model is measured. Git ignores its folder, so the commit does not say it."""
+    file = MODEL / "model.onnx"
+    return hashlib.sha256(file.read_bytes()).hexdigest() if file.exists() else None
+
+
 def wait_until_quiet(most: float) -> float:
     """How many processors other programs use. The test is refused while they use too many."""
     for _ in range(ATTEMPTS):
@@ -117,7 +125,9 @@ def refuse_leftovers() -> None:
     """Containers of an earlier test, for example after a crash, would take part unseen."""
     names = "{{.Names}}"
     found = output("docker", "ps", "--all", "--filter", f"name={PROJECT}", "--format", names)
-    projects = sorted({name[:13] for name in found.split()})
+    projects = sorted(
+        {match[0].rstrip("-") for name in found.split() if (match := re.match(PROJECT, name))}
+    )
     if projects:
         commands = "\n".join(f"docker compose --project-name {p} down --volumes" for p in projects)
         raise SystemExit(f"refused: containers of another test are there. Remove them:\n{commands}")
@@ -149,6 +159,8 @@ def begin(chosen: argparse.Namespace, plan: dict[str, Any]) -> dict[str, Any]:
         commit = result["commit"]
         if result["profile"] != plan:
             raise SystemExit("refused: the profile is not the one of the earlier part")
+        if result.get("model") != model():
+            raise SystemExit("refused: the model is not the one of the earlier part")
     elif chosen.target.exists():
         raise SystemExit(f"refused: {chosen.target} exists. Move it away, or use --resume")
     if (files := changed(commit)) and not chosen.quick:
@@ -162,6 +174,7 @@ def begin(chosen: argparse.Namespace, plan: dict[str, Any]) -> dict[str, Any]:
         "commit": commit,
         "other_files_than_the_commit": bool(files),
         "image": output("docker", "image", "inspect", "--format", "{{.Id}}", IMAGE),
+        "model": model(),
         "hardware": hardware(),
         "profile": plan,
         "runs": [{} for _ in range(plan["runs"])],

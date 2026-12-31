@@ -65,7 +65,7 @@ The keys in `.local/` are not in it. Back them up separately.
 The gate is away for about as long as the image takes to build. With two gates, stop both: `docker compose stop gate gate-2`.
 
 ```sh
-( set -e    # in brackets, so that the first error ends the block and not your shell
+( set -eC   # stops at the first error, and never writes over a file that exists
 docker compose exec -T gate gate audit head > .local/before-<new version>.head
 docker compose stop gate
 docker compose exec -T db pg_dump --username=gate --format=custom gate > .local/before-<new version>.dump
@@ -79,6 +79,8 @@ docker compose exec -T gate gate audit verify --head $(cat .local/before-<new ve
 
 Take the backup **after** the gate has stopped. A decision made after the backup would be missing if you go back.
 
+**If a command fails,** correct the cause and go on from that command. Do not run the whole block again: from `up` on, the tables may be updated, and a second backup would no longer be the one from before the upgrade. The block refuses to write over the first one. For another try after going back, use a new name for the files.
+
 ## Go back
 
 This puts the database back to the time before the upgrade. What happened since then is gone from it:
@@ -88,7 +90,7 @@ This puts the database back to the time before the upgrade. What happened since 
 - **New tasks.** Their tokens no longer work.
 
 ```sh
-( set -e    # in brackets, so that the first error ends the block and not your shell
+( set -eC   # stops at the first error, and never writes over a file that exists
 docker compose stop gate
 docker compose exec -T db pg_dump --username=gate --format=custom gate > .local/after-<new version>.dump
 docker compose exec -T db pg_restore --list < .local/after-<new version>.dump > /dev/null
@@ -101,7 +103,11 @@ docker compose exec -T gate gate audit verify --head $(cat .local/before-<new ve
 )
 ```
 
-Run it as one block, or stop at the first error: the restore deletes the newer log, so the copy of it must have worked. To see which tasks you have to revoke again, run this **before** it:
+Run it as one block, or stop at the first error: the restore deletes the newer log, so the copy of it must have worked. With two gates, run `docker compose stop gate gate-2` first.
+
+**If a command after the restore fails,** correct the cause and go on from that command. The database is already the old one, so a second copy would not hold the newer log. The block refuses to write over the first copy.
+
+To see which tasks you have to revoke again, run this **before** it:
 
 ```sh
 docker compose exec -T db psql --username=gate --command "SELECT id, revoked_at, expires_at FROM tasks WHERE revoked_at IS NOT NULL AND expires_at > now()"

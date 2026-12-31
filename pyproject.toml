@@ -55,7 +55,7 @@ extend-select = ["B", "I", "S", "UP"]
 
 [tool.mypy]
 strict = true
-files = ["src", "tests", "demo", "loadtest"]
+files = ["src", "tests", "demo", "loadtest", "scripts"]
 mypy_path = ["src"]
 explicit_package_bases = true
 plugins = ["pydantic.mypy"]

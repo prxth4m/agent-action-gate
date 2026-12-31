@@ -7,6 +7,7 @@ import json
 import os
 import signal
 import subprocess
+import threading
 from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -101,12 +102,21 @@ def stack(
         running.compose("up", "--build" if build else "--no-build", "--detach", "--wait", *services)
         yield running
     finally:
-        # A second Ctrl-C must not leave containers behind, which would disturb later tests.
-        before = signal.signal(signal.SIGINT, signal.SIG_IGN)
-        try:
+        with _no_interrupts():
             running.compose("down", "--volumes", "--timeout", "1", interruptible=False)
-        finally:
-            signal.signal(signal.SIGINT, before)
+
+
+@contextmanager
+def _no_interrupts() -> Iterator[None]:
+    """A second Ctrl-C must not leave containers behind, which would disturb later tests."""
+    if threading.current_thread() is not threading.main_thread():
+        yield  # Python delivers Ctrl-C only to the main thread, and only that one may ignore it
+        return
+    before = signal.signal(signal.SIGINT, signal.SIG_IGN)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGINT, before)
 
 
 def _docker(
@@ -115,11 +125,17 @@ def _docker(
     given: str | None = None,
     interruptible: bool = True,
 ) -> str:
+    # Settings of a gate that is in use on this machine must not change the one of a test.
+    inherited = {
+        name: value
+        for name, value in os.environ.items()
+        if not name.startswith(("GATE_", "COMPOSE_"))
+    }
     done = subprocess.run(  # noqa: S603
         ["docker", *args],  # noqa: S607
         check=False,  # the message below says more
         cwd=ROOT,
-        env={**os.environ, **(settings or {})},
+        env={**inherited, **(settings or {})},
         input=given,
         capture_output=True,
         text=True,

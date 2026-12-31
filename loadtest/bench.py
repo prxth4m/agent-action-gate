@@ -78,6 +78,7 @@ class Bench:
         found["writers_waiting"] = await waits
         # Shadow mode forwards a call that the model did not score. That is a failure here.
         found["not_scored"] = self._not_scored(last) if self._judged else 0
+        found["error_rate"] = (found["failed"] + found["not_scored"]) / found["calls"]
         found["held"] = holds(
             found, p95_ms=self._profile["p95_ms"], most_errors=self._plan["most_errors"]
         )

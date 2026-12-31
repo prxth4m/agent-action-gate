@@ -14,7 +14,7 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from loadtest.__main__ import FILES, KEY, PROFILE
+from loadtest.__main__ import FILES, KEY, PROFILE, refuse_leftovers, wait_until_quiet
 from loadtest.bench import Bench, line
 from loadtest.load import use_processors
 from loadtest.stack import stack
@@ -69,6 +69,8 @@ def main() -> None:
     chosen = parser.parse_args()
     plan = tomllib.loads(PROFILE.read_text())
     for place in ROUNDS:
+        refuse_leftovers()
+        wait_until_quiet(plan["most_others"])
         one_round(plan, chosen.gates, chosen.seconds, in_memory=place == "memory")
 
 

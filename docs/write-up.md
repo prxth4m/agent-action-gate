@@ -28,7 +28,7 @@ Validation gave 0.998. It came from the same sources as the training data, so it
 
 - 1,000 mixed calls: none reached the tools without a stored decision.
 - Two gates share one database. When one was killed under load, 6 of 2,657 calls failed at that moment. None arrived twice, and no stored decision was lost.
-- The rules add 12 ms to a call, the model 128 ms (95 % of calls).
+- The rules add 12 ms to a call, the model 128 ms (95 % of calls). When the laptop's drive has a slow phase, the rules add about 40 ms. The target was 15, so that is a miss.
 - With the model, two gates carry 11 to 11.5 calls per second for ten minutes in every run. The target was 5.
 - With rules only, the target of 100 calls per second for ten minutes was reached in two of three runs. That is **a miss**, because the third run counts as well. [The capacity test](capacity/README.md) has the reason.
 
@@ -36,14 +36,14 @@ Validation gave 0.998. It came from the same sources as the training data, so it
 
 1. **Test on sources that training does not have, from the first day.** Everything else about the model followed from this mistake.
 2. **A simple rule belongs into every comparison.** Without it, 0.631 would have looked like a modest success.
-3. **Look for the cause before changing the code.** The load test missed its target, and the gates were half idle. A small script that only wrote to the drive, without any gate, showed the same slow phases.
+3. **Look for the cause before changing the code.** The load test missed its target, and the gates were half idle. A small script that only writes to the drive, without any gate ([`probe_drive.py`](../scripts/probe_drive.py)), showed the same slow phases.
 4. **A health check can be the slowest part.** Mine started a Python process every five seconds. With one processor per gate, calls waited 100 to 200 ms for it.
 5. **`COMMIT` can fail without an error.** PostgreSQL answers the commit of a transaction that it has given up with a rollback. When several calls began to share a transaction, the gate would have confirmed decisions that were not stored. A review found it before any number was published.
 6. **Interruptions belong into a test plan.** Stopping the load test with two quick Ctrl-C left containers behind, which would have disturbed the next measurement without a sign.
 
 ## How it was made
 
-AI agents wrote the code to a specification with fixed targets that I had approved. Other agents, which had not written the code, reviewed it. I made the decisions; [the list](decisions-for-owner.md) has them all, with what is still open. No target was lowered after a result was known.
+AI agents wrote the code to a specification with fixed targets that I had approved. Other agents, which had not written the code, reviewed it. I approved the targets and made the main decisions. The agents made the others while I was away; [the list](decisions-for-owner.md) shows which, and what is still open. No target was lowered after a result was known.
 
 ## What I would do next
 

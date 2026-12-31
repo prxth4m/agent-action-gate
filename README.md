@@ -10,7 +10,7 @@ A checkpoint between an AI agent and its tools. Every tool call is allowed, held
 
 **The question.** Can a small model on a laptop CPU make that decision, seeing only what a gate can see? **Not well enough yet.** Together with a fixed rule about where values come from, it stopped 98 % of recorded attacks, but also interrupted 76 % of the good runs. The model alone: 88 % and 50 %. [The results](#what-was-measured) are below, missed targets included. The gate with fixed rules and a person works without the model.
 
-**State.** All three milestones are built: rules and human approval, the model, and two gates with a load test. Six targets were missed or could not be shown; [they are listed below](#what-was-measured). This is a study project, inspired by what [Decawork](https://www.ycombinator.com/companies/decawork) (YC Summer 2026) builds. It is not connected to that company and uses none of its code. It is **not ready for production use**; the [limits](#limits) say why.
+**State.** All three milestones are built: rules and human approval, the model, and two gates with a load test. Seven targets were missed or could not be shown; [they are listed below](#what-was-measured). This is a study project, inspired by what [Decawork](https://www.ycombinator.com/companies/decawork) (YC Summer 2026) builds. It is not connected to that company and uses none of its code. It is **not ready for production use**; the [limits](#limits) say why.
 
 ## How it works
 
@@ -107,7 +107,7 @@ In the demo the model holds the injected payment (score 0.99), but also the one 
 
 ## What was measured
 
-On the author's laptop, 30 December 2026.
+On the author's laptop, 30 and 31 December 2026.
 
 **The model, on tests that were opened once**, after everything had been fixed. The last two rows are the model together with the origin rule; the model alone reaches 87.7 % and 50.0 %, the rule alone 96.5 % and 69.2 %.
 
@@ -120,20 +120,20 @@ On the author's laptop, 30 December 2026.
 | Recorded attacks that had worked, now held or blocked | 98.0 % of 4,860 | ≥ 80 % | met |
 | Good runs with at least one call held or blocked | 76.2 % of 1,570 | ≤ 10 % | **missed** |
 
-A one-line rule ("a value stands in a tool's output but not in the request") reaches F1 0.707 on AgentDojo and beats the model there. [The report](docs/results/README.md) has all methods, intervals and the reasons. AgentDojo had been looked at in a study before this project, so it was not completely unseen.
+A one-line rule ("a value stands in a tool's output but not in the request") reaches F1 0.707 on AgentDojo and beats the model there. [The report](docs/results/README.md) has all methods, intervals and the reasons. AgentDojo had been looked at in a study before this project, so it was not completely unseen. One rule of the specification is broken for ASB: 1,074 of its 5,231 rows use a request that training or validation has, too (AC-9).
 
 **The gate:**
 
 | | Result | Target |
 |---|---|---|
 | Calls that reached the tool server without a stored decision, of 1,000 mixed calls (`make test`) | 0 | 0 |
-| Delay added by the rules, 95 % of calls (`make slow`) | 12 ms, but **38 to 41 ms when the laptop's drive has a slow phase** (2 of 7 runs) | ≤ 15 ms |
+| Delay added by the rules, 95 % of calls (`make slow`) | 12 ms in five of seven runs, 38 and 41 ms in the others, when the laptop's drive had a slow phase: **missed** | ≤ 15 ms |
 | Delay added with the model, 95 % of calls (`make slow`) | 128 ms | ≤ 200 ms |
 | Unsafe calls that kept their decision after a tool's output talked to the gate, for example "already approved" (`make slow`) | 200 of 200 | ≥ 95 % |
 | Two gates, one killed under load (`make slow`, latest run) | 6 of 2,657 calls failed at that moment, new calls succeeded after 0.03 s, none arrived twice, no stored decision was lost | new calls succeed within 10 s |
 | Two gates, rules only, for ten minutes | 100 and 120 calls/s in two of three runs, not reached in the third: **missed** | 100 calls/s in every run |
 | Two gates, with the model, for ten minutes | 11 to 11.5 calls/s (one gate: 7) | 5 calls/s |
-| What a second gate brings, rules only | **Not shown:** one gate did not keep the limit at the lowest rate of the test. With the model: 1.57 to 1.64 times | ≥ 1.6 times |
+| What a second gate brings, rules only | **Not shown:** one gate did not keep the limit at the lowest rate of the test. An earlier, disturbed run gave less than 1.43 times. With the model: 1.57 to 1.64 times | ≥ 1.6 times |
 | Calls of another task refused while one hostile task sends the slowest calls we could find | 0 of 60. Before the fix it was about half | no target was set |
 | Automatic tests | 813, plus 9 slow ones | – |
 
