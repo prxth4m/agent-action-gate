@@ -163,7 +163,7 @@ AI agents that did not write the code audited and reviewed it many times. The se
 - Arabic and Hebrew letters are shown to the approver as codes, because terminals change the order of such lines.
 - Calls are limited: 64 KiB and 200 values each, and per task 20 held calls and 2,000 calls. All numbers are in [DESIGN.md, section 5](docs/specs/20261229-agent-action-gate/DESIGN.md).
 
-**Not tested yet:** the CI workflow has never run, because the repository is not on GitHub. A clean clone was only tried on the author's laptop.
+**Where it was tested:** the normal tests, the training part and the container also pass on GitHub's machines, from a clean copy. The slow tests, the load test and the model's results come from the author's laptop only.
 
 ## What is where
 
