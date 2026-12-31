@@ -16,7 +16,7 @@ from loadtest.stack import ROOT, stack
 pytestmark = pytest.mark.anyio
 
 DOCKER = """#!/bin/sh
-env > "$SEEN/settings"
+env | grep -E "^(GATE|COMPOSE)_" > "$SEEN/settings"
 case "$*" in
 *" down "*) touch "$SEEN/stopping"; sleep 1; touch "$SEEN/stopped" ;;
 esac

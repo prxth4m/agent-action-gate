@@ -12,7 +12,7 @@ Both speed targets are for two gates and ten minutes, with less than 0.1 % error
 | With the model, 95 % of calls within 400 ms | 5 calls/s | 11.5 | 11 | 11.5 | met |
 | A second gate, rules only (AC-20) | 1.6 times one gate | – | – | – | **not shown** |
 
-A target counts as met only if every run met it. The third row has no figure: one gate did not keep the limit at 60 calls/s, the lowest rate of the test, in any of the three runs, so there is nothing to divide by. Before the repeat described below, run 1 gave a figure: 70 calls/s with one gate and less than 100 with two, so less than 1.43 times. That would be a miss. With the model, two gates carry 1.64, 1.57 and 1.64 times as much as one.
+A target counts as met only if every run met it. The third row has no figure: one gate did not keep the limit at 60 calls/s, the lowest rate of the test, in any of the three runs, so there is nothing to divide by. Before the repeat described below, run 1 gave a figure: for two minutes, one gate held 70 calls/s and two did not hold 100, so less than 1.43 times. That would be a miss. With the model, two gates carry 1.64, 1.57 and 1.64 times as much as one.
 
 With rules only, no call failed in any counted step. The target was missed because calls were slow, not because they failed.
 
@@ -66,8 +66,8 @@ The test ran from 00:40 to 04:11. Another project on the same laptop ran tests u
 With the first figures the target would have been reached in one of three runs instead of two. It is a miss in both cases.
 
 Three things to know about the repeat:
-- The test itself had marked only one of the replaced steps as disturbed. It looks at processors, and the other project used the drive, too. It would not have repeated the step with two gates.
-- In the replaced ten-minute steps of one gate, 306 of 84,000 calls were blocked because their decision could not be stored in time. No call was blocked in the counted ones.
+- The test itself had marked only one of the replaced steps as disturbed. It looks at processors only, and the other project may have used the drive. It would not have repeated the step with two gates.
+- In the two replaced ten-minute steps of one gate at 70 calls/s, 306 of 84,000 calls were blocked because their decision could not be stored in time. No call was blocked in the counted ones.
 - The two setups were marked for the repeat by hand in `result.json`, and the reason was written into it. No figure was changed.
 
 The first figures are still in `result.json` under `aborted`, and as they were in commit `cc88c89`.
@@ -78,7 +78,7 @@ The first figures are still in `result.json` under `aborted`, and as they were i
 - Each gate container has the same limit: one processor for rules only, four for the model. Database, nginx, tool server and load generator have processors of their own.
 - The load generator and the tool server used at most 0.36 of a processor each, so they were not the limit.
 - Runs 1 and 3 begin with one gate, run 2 with two, so that a warm laptop does not always hurt the same setup.
-- The calls with the model run in shadow mode, so that no call waits for a person. The gate decides and stores as always.
+- The calls with the model run in shadow mode, so that no call waits for a person. The gate decides and stores as always. A call that the model did not score in time counts as a failure when a step is judged. In `result.json` such calls stand under `not_scored` and are not part of `error_rate`.
 - The model is `main-seed-0`. This test did not write that into the result; it does from now on.
 - During the test, a step that did not hold is repeated only if other programs used more than one processor.
 

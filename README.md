@@ -133,7 +133,7 @@ A one-line rule ("a value stands in a tool's output but not in the request") rea
 | Two gates, one killed under load (`make slow`, latest run) | 6 of 2,657 calls failed at that moment, new calls succeeded after 0.03 s, none arrived twice, no stored decision was lost | new calls succeed within 10 s |
 | Two gates, rules only, for ten minutes | 100 and 120 calls/s in two of three runs, not reached in the third: **missed** | 100 calls/s in every run |
 | Two gates, with the model, for ten minutes | 11 to 11.5 calls/s (one gate: 7) | 5 calls/s |
-| What a second gate brings, rules only | **Not shown:** one gate did not keep the limit at the lowest rate of the test. An earlier, disturbed run gave less than 1.43 times. With the model: 1.57 to 1.64 times | ≥ 1.6 times |
+| What a second gate brings, rules only | **Not shown:** one gate did not keep the limit at the lowest rate of the test. An earlier, disturbed run gave less than 1.43 times (steps of two minutes). With the model: 1.57 to 1.64 times | ≥ 1.6 times |
 | Calls of another task refused while one hostile task sends the slowest calls we could find | 0 of 60. Before the fix it was about half | no target was set |
 | Automatic tests | 813, plus 9 slow ones | – |
 

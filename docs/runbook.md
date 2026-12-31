@@ -79,7 +79,9 @@ docker compose exec -T gate gate audit verify --head $(cat .local/before-<new ve
 
 Take the backup **after** the gate has stopped. A decision made after the backup would be missing if you go back.
 
-**If a command fails,** correct the cause and go on from that command. Do not run the whole block again: from `up` on, the tables may be updated, and a second backup would no longer be the one from before the upgrade. The block refuses to write over the first one. For another try after going back, use a new name for the files.
+**If making or reading the copy fails,** remove that file and run the block again: the database has not been changed yet.
+
+**If a later command fails,** correct the cause and go on from that command. Do not run the whole block again: from `up` on, the tables may be updated, and a second backup would no longer be the one from before the upgrade. The block refuses to write over the first one. For another try after going back, use a new name for the files.
 
 ## Go back
 
@@ -104,6 +106,8 @@ docker compose exec -T gate gate audit verify --head $(cat .local/before-<new ve
 ```
 
 Run it as one block, or stop at the first error: the restore deletes the newer log, so the copy of it must have worked. With two gates, run `docker compose stop gate gate-2` first.
+
+**If making or reading the copy fails,** remove that file and run the block again: the database has not been changed yet.
 
 **If a command after the restore fails,** correct the cause and go on from that command. The database is already the old one, so a second copy would not hold the newer log. The block refuses to write over the first copy.
 
